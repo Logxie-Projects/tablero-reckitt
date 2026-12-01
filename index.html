@@ -3898,6 +3898,15 @@ async function api(action, datos = {}){
 const uidNuevo = () => Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
 // el mismo identificador para el mismo contenido (la programación: el cuadro y las filas que se crean): si el envío se repite porque la
 // respuesta se perdió, el servidor lo reconoce; si se crean otras filas, es otro envío
+// 30-nov: el uid de un correo = la ventana abierta (nonce, uno cada vez que se abre) + lo que se envía. Presionar otra vez lo mismo en la
+// misma ventana es el mismo envío (el servidor no lo repite); cambiar algo o abrir la ventana de nuevo es otro (Código.gs correoUnaVez_)
+const uidCorreo = (nonce, datos) => uidDe(nonce + '|' + JSON.stringify(datos));
+// 30-nov (revisión): si se cierra la ventana o se recarga la página mientras un envío no tuvo respuesta (celular sin señal), al abrirla de
+// nuevo se usa el mismo nonce: el reintento con lo mismo sigue siendo el mismo envío. Se suelta cuando el servidor contesta, bien o mal.
+// clave = qué ventana y de qué ('rc', 'dev|IMPO-020|…'). Solo en esta pestaña (sessionStorage).
+const nonceVentana = clave => { try { return sessionStorage.getItem('envio|' + clave) || uidNuevo(); } catch(e) { return uidNuevo(); } };
+const envioSinRespuesta = (clave, nonce) => { try { sessionStorage.setItem('envio|' + clave, nonce); } catch(e) {} };
+const envioRespondido = clave => { try { sessionStorage.removeItem('envio|' + clave); } catch(e) {} };
 const uidDe = texto => { let a = 0, b = 5381; for (const ch of String(texto)) { const k = ch.codePointAt(0); a = (a * 31 + k) >>> 0; b = (b * 33 ^ k) >>> 0; }
   return 'c-' + a.toString(36) + '-' + b.toString(36) + '-' + String(texto).length.toString(36); };
 // INGRESAR COMO: al abrir el tablero (solo el equipo) cada persona elige quién es de la lista EQUIPO; ese nombre queda en todo lo
@@ -8199,7 +8208,9 @@ $('#comEnviar').onclick = () => {
 // cliente" lo manda a los elegidos. El correo no lleva enlaces (Cliente.gs). Datos: GET ?que=resumenCliente (vistaResumenCliente_);
 // envío: doPost 'resumenCliente' {viajes, para (claves), usuario, prueba}.
 let RES_CLI = null;
+let RC_NONCE = '';   // 30-nov: una ventana abierta = un envío por contenido (uidCorreo, base.js)
 async function abrirResumenCliente(){
+  RC_NONCE = nonceVentana('rc');
   $('#rcLista').innerHTML = '<p class="sub">Cargando los viajes…</p>'; $('#rcPara').textContent = ''; $('#ovResCli').classList.add('open');
   // mientras carga (5 a 15 s en el celular) no se puede enviar: antes los botones se veían activos y al presionarlos no pasaba nada
   $('#rcPrueba').disabled = $('#rcEnviar').disabled = true; $('#rcN').textContent = 'Cargando… los botones se activan al terminar'; pintarHistResCli();
@@ -8278,9 +8289,13 @@ async function enviarResCli(prueba){
   const b = prueba ? $('#rcPrueba') : $('#rcEnviar'), txt = b.textContent; b.disabled = true; b.textContent = 'Enviando…';
   cambiarResCli(x, `enviando ${viajesSel.length} viaje${viajesSel.length === 1 ? '' : 's'}…`, 'va');
   try {
-    const j = await api('resumenCliente', {viajes: viajesSel, para, usuario, prueba: !!prueba});
+    if (!prueba) envioSinRespuesta('rc', RC_NONCE);
+    const j = await api('resumenCliente', {viajes: viajesSel, para, usuario, prueba: !!prueba, uid: uidCorreo(RC_NONCE, {viajesSel, para})});
+    if (!prueba) envioRespondido('rc');
     if (!j.ok) throw new Error(j.error || 'error');
-    const ok = prueba ? `✓ enviada a ${j.para} (${j.viajes} viaje${j.viajes === 1 ? '' : 's'}): revise Recibidos` : `✓ enviado a Reckitt (${j.viajes} viaje${j.viajes === 1 ? '' : 's'}) · ${(j.para || []).join(', ')}`;
+    // 30-nov: si la primera vez sí salió (y la respuesta se perdió), el servidor no lo manda otra vez y lo dice
+    const ok = prueba ? `✓ enviada a ${j.para} (${j.viajes} viaje${j.viajes === 1 ? '' : 's'}): revise Recibidos`
+      : `${j.repetido ? '✓ ya se había enviado (no se mandó otra vez)' : '✓ enviado a Reckitt'} (${j.viajes} viaje${j.viajes === 1 ? '' : 's'}) · ${(j.para || []).join(', ')}`;
     cambiarResCli(x, ok, 'ok'); toast(que + ' ' + ok);
     if (!prueba) setTimeout(() => $('#ovResCli').classList.remove('open'), 4000);
   } catch(e) { cambiarResCli(x, '✖ no se envió: ' + e.message, 'mal'); toast('No se envió: ' + e.message); }
@@ -8903,12 +8918,13 @@ function leerTirilla(file){
 }
 // modo 'viaje' (13-nov): el aviso de "su solicitud ha sido procesada" al crear una importación desde un correo. Misma ventana y mismos
 // destinatarios que el aviso de la tirilla, sin archivo ni fecha; solo envía lo que el equipo vio y marcó (Cliente.gs enviarAvisoViajeNuevo_)
-let DEV_MODO = '';
+let DEV_MODO = '', DEV_NONCE = '';
+const claveVentanaDev = () => ['dev', DEV_MODO, DEV_ID, DEV_SOLO ? 'aviso' : 'tirilla'].join('|');   // DEV_NONCE (30-nov): una ventana abierta = un envío por contenido (uidCorreo, base.js)
 async function abrirDevolucion(id, solo, modo, conservar){
   const v = viajePorId(id); if (!v) return toast('El tablero aún no muestra ese viaje: recargue la página e intente de nuevo');
   if (!pedirUsuario()) return;
   DEV_MODO = modo || ''; solo = !!solo || DEV_MODO === 'viaje';
-  DEV_ID = id; DEV_ARCHIVO = null; DEV_ARCH = null; DEV_LEYENDO = false; REV_SALTO = null; DEV_SOLO = !!solo;
+  DEV_ID = id; DEV_ARCHIVO = null; DEV_ARCH = null; DEV_LEYENDO = false; REV_SALTO = null; DEV_SOLO = !!solo; DEV_NONCE = nonceVentana(claveVentanaDev());
   const expo = esTirillaExpo(v), fv = expo ? v.fechaEntregaPuerto : v.fechaDevolucion, nuevo = DEV_MODO === 'viaje';
   $('#devTitulo').textContent = nuevo ? '✉ Avisar que el viaje ya está creado' : solo ? '✉ Aviso con la tirilla ya guardada' : expo ? '📎 Entregado en puerto · tirilla y aviso' : '📎 Vacío devuelto · tirilla y aviso';
   $('#devCerrar').textContent = nuevo ? 'Ahora no' : 'Cancelar';
@@ -8959,14 +8975,26 @@ async function guardarDevolucion(){
     const dest = destinatariosDevolucion(), rev = revisionDev(), control = controlParaGuardar(rev, DEV_ARCHIVO ? 'Tirilla al subirla' : 'Texto antes de enviar');
     if (rev && rev.nivel === 'rojo' && !REV_SALTO) { b.disabled = false; actualizarBotonDev(); return toast('El control dice que no coincide: pase la tirilla al viaje correcto o siga con su nombre y motivo'); }
     if (enviar && !dest.length) { b.disabled = false; $('#devEnviar').onchange(); return toast('Marque al menos un destinatario'); }
-    const j = DEV_MODO === 'viaje' ? await api('avisoViajeNuevo', {id: DEV_ID, texto: $('#devTexto').value, hiloId: d.id || '', destinatarios: dest, usuario, control})
-      : await api('devolucion', DEV_SOLO ? {id: DEV_ID, soloAviso: true, texto: $('#devTexto').value, enviar: true, hiloId: d.id || '', destinatarios: dest, usuario, control}
-      : {id: DEV_ID, fecha: $('#devFecha').value, archivo: DEV_ARCHIVO, texto: $('#devTexto').value, enviar, hiloId: d.id || '', destinatarios: dest, usuario, control});
+    // 30-nov: uid = esta ventana + lo que se manda (el archivo, por su nombre y tamaño): presionar otra vez después de un error no repite el correo
+    const uid = uidCorreo(DEV_NONCE, {m: DEV_MODO, s: DEV_SOLO, f: $('#devFecha').value, a: DEV_ARCHIVO && [DEV_ARCHIVO.nombre, DEV_ARCHIVO.base64.length], t: $('#devTexto').value, h: d.id || '', dest, enviar});
+    envioSinRespuesta(claveVentanaDev(), DEV_NONCE);
+    const j = DEV_MODO === 'viaje' ? await api('avisoViajeNuevo', {id: DEV_ID, texto: $('#devTexto').value, hiloId: d.id || '', destinatarios: dest, usuario, control, uid})
+      : await api('devolucion', DEV_SOLO ? {id: DEV_ID, soloAviso: true, texto: $('#devTexto').value, enviar: true, hiloId: d.id || '', destinatarios: dest, usuario, control, uid}
+      : {id: DEV_ID, fecha: $('#devFecha').value, archivo: DEV_ARCHIVO, texto: $('#devTexto').value, enviar, hiloId: d.id || '', destinatarios: dest, usuario, control, uid});
+    envioRespondido(claveVentanaDev());
+    const ya = j.repetido ? ' (ya se había hecho: no se repitió)' : '';
+    // 30-nov (revisión): la tirilla quedó guardada o el aviso salió, aunque el paso no se confirmara: se dice lo que sí pasó y se cierra
+    // (antes decía "No se pudo guardar" y quedaba abierta, invitando a subirla otra vez)
+    if (!j.ok && (j.archivo || (j.envio && j.envio.ok))) {
+      $('#ovDev').classList.remove('open');
+      toast(`${j.envio && j.envio.ok ? '✓ Aviso enviado' : '✓ Tirilla guardada'}${j.archivo && j.envio && j.envio.ok ? ' y tirilla guardada' : ''}, pero falta confirmar el paso: ${j.error || 'error'}. Confírmelo en el viaje.${ya}`, 9000);
+      await cargar(); render(); if (editId === DEV_ID) abrir(DEV_ID); b.disabled = false; return;
+    }
     if (!j.ok) throw new Error(j.error || 'error');
-    if (DEV_SOLO) { if (!j.envio || !j.envio.ok) throw new Error(j.envio ? j.envio.error : 'no salió'); $('#ovDev').classList.remove('open'); toast(DEV_MODO === 'viaje' ? '✓ Aviso enviado: el viaje quedó creado y avisado' : '✓ Aviso enviado con la tirilla', 6000); await cargar(); render(); if (editId === DEV_ID) abrir(DEV_ID); b.disabled = false; return; }
+    if (DEV_SOLO) { if (!j.envio || !j.envio.ok) throw new Error(j.envio ? j.envio.error : 'no salió'); $('#ovDev').classList.remove('open'); toast((DEV_MODO === 'viaje' ? '✓ Aviso enviado: el viaje quedó creado y avisado' : '✓ Aviso enviado con la tirilla') + ya + (j.aviso ? ' · ' + j.aviso : ''), 6000); await cargar(); render(); if (editId === DEV_ID) abrir(DEV_ID); b.disabled = false; return; }
     $('#ovDev').classList.remove('open');
     const hecho = esTirillaExpo(viajePorId(DEV_ID) || {}) ? 'Entregado en puerto' : 'Vacío devuelto';
-    toast(j.envio ? (j.envio.ok ? `✓ ${hecho} y aviso enviado` + (j.envio.hilo ? ' en el correo del proceso' : '') : '✓ Guardado, pero el aviso no salió: ' + j.envio.error) : `✓ ${hecho} con su tirilla`, 6000);
+    toast((j.envio ? (j.envio.ok ? `✓ ${hecho} y aviso enviado` + (j.envio.hilo ? ' en el correo del proceso' : '') : '✓ Guardado, pero el aviso no salió: ' + j.envio.error) : `✓ ${hecho} con su tirilla`) + ya, 6000);
     await cargar(); render(); if (editId === DEV_ID) abrir(DEV_ID);
   } catch (e) { toast('No se pudo guardar: ' + e.message, 6000); }
   b.disabled = false; $('#devEnviar').onchange(); actualizarBotonDev();
@@ -9034,7 +9062,7 @@ montarDevolucion();
 // Al recargar guarda la vista, el modo, los filtros y el punto de la página (sessionStorage rkt-estado) e inicio.js los devuelve:
 // se ve igual que antes. La dirección nueva (?v=<nueva>) evita la copia guardada del navegador y de GitHub Pages. La sesión
 // "Ingresar como" se conserva. En la copia local sin publicar (app/index.html) no hace nada.
-const VERSION_TABLERO = 'dc9935a33e';
+const VERSION_TABLERO = 'dc41908698';
 const REVISAR_VERSION_MIN = 5;
 const ocupado = () => !!document.querySelector('.ov.open, #chat.open') || !!($('#mNCambios') && $('#mNCambios').textContent);
 // lo que se ve ahora (vista, modo, filtros, punto de la página), para dejarlo igual después de recargar (inicio.js restaurarEstado)

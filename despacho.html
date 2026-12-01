@@ -127,6 +127,12 @@ async function pedir(params) {
   const r = await fetch(API + '?' + new URLSearchParams(Object.assign({ vista: 'despacho', formato: 'json', clave: CLAVE }, CON_PRUEBA ? { prueba: '1' } : {}, params)));
   return r.json();
 }
+// 30-nov (auditoría de doble envío): el uid de un correo = la ventana abierta (CC_NONCE) + lo que se envía; si la respuesta se pierde y se
+// presiona otra vez, el servidor no lo manda de nuevo (Código.gs correoUnaVez_). Mismo cálculo que el tablero (base.js uidCorreo)
+const uidNuevo = () => Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
+const uidDe = texto => { let a = 0, b = 5381; for (const ch of String(texto)) { const k = ch.codePointAt(0); a = (a * 31 + k) >>> 0; b = (b * 33 ^ k) >>> 0; }
+  return 'c-' + a.toString(36) + '-' + b.toString(36) + '-' + String(texto).length.toString(36); };
+let CC_NONCE = '';
 async function postear(body) {
   const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ clave: CLAVE, usuario: USUARIO }, body)) });
   return r.json();
@@ -625,7 +631,7 @@ async function confirmarCargue(booking) {
     if (!VIAJES.length) await cargarTurnos(true);
     if (!CC_DATOS) { const j = await (await fetch(API + '?' + new URLSearchParams({ formato: 'json', que: 'confirmarCargue', clave: CLAVE }))).json(); if (!j.ok) throw new Error(j.error); CC_DATOS = j; }
   } catch (e) { return ventana(`<h2>📧 Orden de cargue</h2><p style="color:var(--bad)">No se pudo cargar: ${esc(e.message)}</p><div class="pie"><button class="b" onclick="cerrarVentana()">Cerrar</button></div>`); }
-  CC_IMG = null;
+  CC_IMG = null; CC_NONCE = (() => { try { return sessionStorage.getItem('envio|cc') || uidNuevo(); } catch (e) { return uidNuevo(); } })();   // 30-nov: igual que el tablero (base.js nonceVentana)
   const B = bookingsCargue(), hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Bogota' });
   const sel = B.find(x => x.bk === booking) || B.find(x => x.fecha >= hoy) || B[0];   // sin booking: el próximo cargue
   const prev = (() => { try { return JSON.parse(ls.get('cc_cargue') || '{}'); } catch (e) { return {}; } })();
@@ -786,9 +792,13 @@ async function enviarCargue(prueba) {
   const b = prueba ? null : $('#ccEnviar'); if (b) b.disabled = true;
   estadoCargue(prueba ? 'Enviando la prueba…' : 'Enviando…', 'var(--warn)'); cambiarCargue(x, 'enviando…', 'va');
   try {
-    const r = await postear(Object.assign({ action: 'confirmarCargue', prueba, imagen: CC_IMG }, d));
+    const uid = uidDe(CC_NONCE + '|' + JSON.stringify([d, CC_IMG && [CC_IMG.tipo, CC_IMG.b64.length]]));
+    if (!prueba) try { sessionStorage.setItem('envio|cc', CC_NONCE); } catch (e) { }
+    const r = await postear(Object.assign({ action: 'confirmarCargue', prueba, imagen: CC_IMG, uid }, d));
+    if (!prueba) try { sessionStorage.removeItem('envio|cc'); } catch (e) { }
     if (!r.ok) throw new Error(r.error);
-    const ok = prueba ? `✓ prueba enviada a ${r.para.join(', ')}: revise Recibidos` : `✓ enviado a ${r.para.join(', ')}${r.copia.length ? ' · CC: ' + r.copia.join(', ') : ''}${CC_IMG ? ' · con orden de cargue' : ''}`;
+    // 30-nov: el mismo envío otra vez (la primera sí salió) no se manda de nuevo; para enviarlo otra vez a propósito, cierre y abra la ventana
+    const ok = prueba ? `✓ prueba enviada a ${r.para.join(', ')}: revise Recibidos` : `${r.repetido ? '✓ ya se había enviado (no se mandó otra vez; para mandarlo de nuevo, cierre y abra esta ventana)' : '✓ enviado'} a ${r.para.join(', ')}${r.copia.length ? ' · CC: ' + r.copia.join(', ') : ''}${CC_IMG ? ' · con orden de cargue' : ''}`;
     estadoCargue(esc(ok), 'var(--ok)'); cambiarCargue(x, ok, 'ok');
     toast(prueba ? 'Prueba enviada' : 'Orden de cargue enviada');
     if (!prueba) CC_DATOS = null;   // la ventana queda abierta con la constancia abajo; se cierra con Cancelar
