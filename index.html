@@ -2213,6 +2213,20 @@ function contenedorValido(c){
   let s = 0; for (let i = 0; i < 10; i++) s += v(c[i]) * Math.pow(2, i);
   return (s % 11) % 10 === Number(c[10]);
 }
+// 2-dic (EXPO-026: el correo de Reckitt escribió el contenedor con un CERO en lugar de la O, del estilo de «0ABU123456-7»): en las 4 letras
+// de un contenedor, un número que parece letra (0→O, 1→I, 5→S, 8→B, 2→Z) es un error de digitación. Se propone el número corregido solo
+// si queda con el formato ISO (3 letras + U, J o Z) y pasa el dígito de control; nunca se adivina más. Devuelve [{valor, leido}].
+const LETRA_DE_NUMERO = {'0': 'O', '1': 'I', '5': 'S', '8': 'B', '2': 'Z'};
+function contenedoresCorregidos(texto){
+  const out = [];
+  for (const m of String(texto || '').toUpperCase().matchAll(/(?<![A-Z0-9])([A-Z0-9]{4})[\s-]?(\d{6})[\s-]?(\d)(?![A-Z0-9])/g)) {
+    const pref = m[1];
+    if (/^[A-Z]{4}$/.test(pref) || !/[A-Z]/.test(pref)) continue;   // ya bien escrito (lo ven otras reglas) o puros números (no es un contenedor)
+    const c = pref.replace(/\d/g, d => LETRA_DE_NUMERO[d] || d) + m[2] + m[3];
+    if (/^[A-Z]{3}[UJZ]\d{7}$/.test(c) && contenedorValido(c) && !out.some(x => x.valor === c)) out.push({valor: c, leido: m[0].trim()});
+  }
+  return out;
+}
 // los datos de un texto que parecen contenedor, placa, RBHY o sello (se escriben como los reconoce el equipo: mayúsculas, sin espacios)
 function numerosDeTexto(texto){
   const T = String(texto || '').toUpperCase(), un = (re, f) => [...new Set([...T.matchAll(re)].map(f || (m => limpioId(m[0]))).filter(Boolean))];
@@ -2621,6 +2635,14 @@ function hallazgos(v){
     if (v.citaIngreso && v.cierreDoc && v.citaIngreso > v.cierreDoc) add('citaIngreso.despuesCierre', 'Alta','Cita de ingreso',`Cita de ingreso (${fd(v.citaIngreso)}) después del cierre documental (${fd(v.cierreDoc)})`, 'Error', `El contenedor debe entrar antes del cierre documental del ${fd(v.cierreDoc)}`);
     if (v.citaIngreso && !v.fechaEntregaPuerto && diffDias(v.citaIngreso) <= 1 && !/confirm|entreg/i.test(v.estadoCita||'')) add('citaIngreso.sinConfirmar', 'Media','Estado de la cita',`Cita del ${fd(v.citaIngreso)} sin confirmar`, 'Alerta', `La cita es el ${fd(v.citaIngreso)}`);
     if (v.fechaEntregaPuerto && !v.tirillaEntrega) add('tirillaEntrega.falta', 'Media','Tirilla de entrega','Entregado en puerto sin tirilla de entrega', 'Error', `Se entregó en puerto el ${fd(v.fechaEntregaPuerto)}: la tirilla es el soporte de esa entrega`);
+    // 2-dic (EXPO-026: retiro y llenado confirmados, sello y VGM, pero sin contenedor): la alerta de contenedor era solo de
+    // IMPO. En EXPO el contenedor existe desde que se retira el vacío; lo piden la planilla de ingreso, la cita en puerto y la tirilla.
+    // Cuenta el retiro CONFIRMADO (cumplido), no una fecha pasada.
+    // Solo viajes abiertos y dentro del seguimiento (revisión: los cancelados y los viejos, con fechas anteriores al control de pasos que
+    // cuentan como confirmadas, la sacaban sin razón)
+    const retirado = cumplido(v, 'fechaRetiro') || cumplido(v, 'fechaCargue') || v.fechaEntregaPuerto || v.tirillaEntrega;
+    if (sit === 'Abierto' && (v.fechaCargue || '') >= inicioSeguimiento() && !limpioId(v.contenedor) && retirado) add('contenedor.falta', 'Alta', 'Contenedor', 'Sin número de contenedor (el vacío ya se retiró)', 'Error',
+      `El vacío se retiró${cumplido(v, 'fechaRetiro') ? ' el ' + fd(cumplido(v, 'fechaRetiro')) : ''}: el contenedor ya existe y lo piden la planilla de ingreso, la cita en puerto y la tirilla`);
   }
   if (seg && impo && !pend){
     // lo que Reckitt pregunta de cada importación
@@ -2896,8 +2918,23 @@ function yaCreado(b, lista){
 // acción que el avance del viaje ya muestra hecha (la operación siguió, pero nadie la marcó). Cada paso que pide se
 // compara con lo que el viaje registra; debe pedir al menos un hito (retiro, entrega, devolución, factura) y estar
 // TODO hecho. Tener vehículo solo cuenta junto a un hito. Nada se cierra solo: el equipo confirma con un clic.
+// 2-dic (LX-0861, EXPO-026: «confirmar contenedor …, formato inválido» se cerró al guardar los otros datos del correo y el
+// viaje quedó sin contenedor): una acción que pide el número de contenedor no queda hecha mientras el viaje no lo tenga con su formato
+// (4 letras y 7 números). La usan los cuatro caminos que cierran una acción: guardar datos en la Bandeja, «Guardar N datos», el cierre
+// automático (pareceHecha) y «Ya lo hice» (que pregunta). Devuelve por qué sigue pendiente, o ''.
+// Revisión: la frase tiene que pedir el NÚMERO. No cuentan «contenedor vacío / lleno / devuelto / disponible / para… / en el patio…».
+const PIDE_CONTENEDOR = new RegExp([
+  '\\b(confirm|anot|registr|corr[ei]g|indic|escrib|falta|sin)\\w*\\s+(el\\s+|del\\s+)?contenedor(?!\\s+(vacio|lleno|devuelto|disponible|para\\b|en\\s+(el\\s+|la\\s+)?(patio|planta|puerto|bodega)))',
+  '\\bn(umero|ro\\.?|o\\.|°)\\s*(de|del)\\s+contenedor',
+  'contenedor\\s+\\S*\\d\\S*\\s+(sin formato|formato inv)'].join('|'));
+function faltaContenedorDeAccion(b, lista){
+  if (!b || !PIDE_CONTENEDOR.test(minus(b.accion))) return '';
+  const v = viajeDeAccion(b, lista); if (!v || esLCL(v) || esNacional(v) || !vigente(v)) return '';
+  return pareceContenedor(v.contenedor) ? '' : `${v.id} sigue sin ${limpioId(v.contenedor) ? 'un contenedor bien escrito' : 'contenedor'}`;
+}
 function pareceHecha(b, lista){
   const v = b.estadoAccion !== 'Hecha' && (viajeDeAccion(b, lista) || yaCreado(b, lista)); if (!v) return '';
+  if (faltaContenedorDeAccion(b, lista)) return '';
   // un paso cuenta hecho solo si está confirmado (cumplido); una fecha pasada sin confirmar no cierra la acción
   const t = minus(b.accion), ya = k => !!cumplido(v, k), impo = v.operacion === 'IMPO';
   // el viaje se creó desde esta acción (ej. "＋ Crear viaje nacional"): lo que falta (placa, conductor…) sigue en el viaje
@@ -3352,7 +3389,19 @@ function estadoTrafico(v, g, ahora, sal){
 }
 const duracionTxt = min => { const m = Math.round(min); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ' ' + (m % 60) + ' min' : ''}`; };
 // dónde se llena el contenedor EXPO: la programación lo anota como "cargue en DHL" cuando no es la planta
-function bodegaCargue(v){ return ((String(v.observacion||'').match(/cargue en ([^·(]+)/i) || [])[1] || '').trim(); }
+// 2-dic (revisión): la frase cuenta solo al inicio o después de « · » (antes también «descargue en…» de una IMPO o «el cargue en la mañana»)
+// y llega hasta « · », «(», «,» o «;».
+function bodegaCargue(v){ return ((String(v.observacion||'').match(/(?:^|·)\s*cargue en ([^·(,;]+)/i) || [])[1] || '').trim(); }
+// el mismo lugar escrito de varias formas: «PLANTA», «Reckitt», «Planta Reckitt» y vacío son la planta; «DHL vie 6 nov» es DHL
+const lugarClave = b => { const t = minus(b); return !t || /planta|reckitt/.test(t) ? 'planta' : /\bdhl\b/.test(t) ? 'dhl' : /\bagv\b/.test(t) ? 'agv' : compacto(t); };
+// 2-dic (EXPO-023: el viaje decía planta y el cuadro de Jhonier, DHL): en EXPO el lugar de llenado no tiene casilla; vive en la observación
+// («· cargue en DHL»; sin la frase = planta). Esta es la única forma de cambiarlo: quita la frase anterior y pone la nueva (planta = sin
+// frase), sin tocar el resto de la observación.
+function observacionConBodega(obs, bodega){
+  // quita la frase (la misma que lee bodegaCargue, con su «,» o «;» si lo tiene) y deja los « · » bien puestos
+  const base = String(obs || '').replace(/(^|·)\s*cargue en [^·(,;]+[,;]?\s*/i, '$1 ').replace(/\s*·\s*(·\s*)*/g, ' · ').replace(/^\s*·\s*|\s*·\s*$/g, '').trim();
+  return lugarClave(bodega) === 'planta' ? base : (base ? base + ' · ' : '') + 'cargue en ' + String(bodega).trim();
+}
 // un booking con varios contenedores: cuál es este (por fecha de llenado) para que no parezcan duplicados
 function contenedorDeBooking(v){
   if (!v.booking || /^(pte|sin info|pend)/i.test(v.booking) || v.padre) return '';
@@ -4140,7 +4189,10 @@ async function guardarCambio(id, cambios, usuario, opciones = {}){
       if (j.ok && j.aviso) { v.confirmados = confAntes; etapasViajes(); toast(j.aviso); }   // guardado, pero sin confirmar el paso
       if (j.ok && j.cambios) ofrecerAviso(v, cambios, usuario).then(() => ofrecerEnlaceConductor(v, j.asignacion));
       render(); return !!j.ok;   // quien llama sabe si la base lo aceptó (causa.js envía el correo de acuerdo solo si se guardó)
-    }catch(e){ toast('No se pudo guardar en la base, intente de nuevo'); render(); return false; }
+    // 2-dic (auditoría de botones): sin respuesta del servidor no se sabe si se guardó, y la pantalla ya mostraba el valor nuevo: se dice
+    // tal cual y se relee la base para mostrar lo que de verdad quedó (antes decía «intente de nuevo» con el dato nuevo en pantalla)
+    }catch(e){ toast('No hubo respuesta del servidor: no sé si se guardó. Releo la base para mostrar lo que quedó; revise el dato.', 8000);
+      try { await cargar(); } catch(e2) {} render(); return false; }
   }
   render();
 }
@@ -4408,6 +4460,7 @@ const botonAtajo = b => { const a = atajoDe(b); return a ? `<button type="button
 function hacerAqui(id){
   const b = accionPorId(id), a = b && atajoDe(b); if (!a) return;
   accionEnCurso = {id, tipo: a[0], desde: Date.now()};
+  if (a[0] === 'aplicar') return unaVez('aplicar|' + id, () => a[3](b));   // 2-dic: «Guardar N datos» escribe: un clic a la vez
   a[3](b);
 }
 // la llama la pantalla que terminó bien; solo cierra la acción si se abrió desde ella (y hace menos de 30 min)
@@ -4415,6 +4468,8 @@ function cerrarAccionEnCurso(tipo, nota){
   const a = accionEnCurso;
   if (!a || a.tipo !== tipo || Date.now() - a.desde > 30*60e3) return;
   accionEnCurso = null;
+  const falta = faltaContenedorDeAccion(accionPorId(a.id));   // 2-dic (revisión): la que pide el contenedor sigue mientras el viaje no lo tenga
+  if (falta) { toast(`La acción ${a.id} sigue pendiente: ${falta}`, 7000); return; }
   return marcarHecha(a.id, false, nota);   // quien la llama puede esperarla (nacional.js: cerrar la acción antes de releer la base)
 }
 // el correo de una acción, en el buzón de calidad@ (7-nov: "debe permitir abrir el correo"). Se busca por el asunto: el id que guarda
@@ -4497,7 +4552,10 @@ $('#accFiltros').oninput = e => { if (e.target.id !== 'accBusca') return; accBus
 let excAbierta = '';   // fila con el selector de motivo de la excepción abierto
 const esGerencia = () => { try { return sessionStorage.getItem('rkt-gerencia') === '1'; } catch(e){ return false; } };
 const revisados = () => new Map((window.TURNO || []).map(x => [x.clave, x]));
-async function marcarRevisado(k){
+// 2-dic (auditoría de botones): la marca es un interruptor (pone o quita según lo que ya hay): un segundo clic mientras la primera va al
+// servidor la quitaba. Una a la vez por marca; un clic después de que termine sí la quita (así funciona «Quitar»).
+const marcarRevisado = k => unaVez('turno|' + k, () => marcarRevisadoAhora(k));
+async function marcarRevisadoAhora(k){
   const usuario = pedirUsuario('¿Quién eres? Queda como "Revisado por …" para todo el equipo'); if (!usuario) return;
   // 19-nov (revisión de seguridad): aprobar o rechazar (ok| no| salok| salno|) lo comprueba el servidor con la clave de Gerencia; si el tablero
   // se recargó y ya no la tiene en memoria, se vuelve a pedir
@@ -4775,7 +4833,9 @@ function ofrecerEnlaceConductor(v, a, sinPreguntar){
   window.open(waLink(a.telefono, a.mensaje), '_blank', 'noopener');
 }
 // botón "Enviar enlace al conductor" de la ventana del viaje: reenviar sin tocar el viaje (crea la asignación si faltaba)
-async function enviarEnlaceConductor(id){
+// 2-dic (auditoría de botones): un clic a la vez (dos clics abrían dos pestañas de WhatsApp y subían la versión del enlace dos veces)
+const enviarEnlaceConductor = id => unaVez('enlace|' + id, () => enviarEnlaceConductorAhora(id));
+async function enviarEnlaceConductorAhora(id){
   const v = viajePorId(id); if (!v || !v.placa) return toast('Primero guarde la placa del viaje');
   try {
     const j = await api('enlaceConductor', {id, telefono: telefonoPara(id), usuario: CFG.USUARIO || 'tablero'});
@@ -5518,6 +5578,8 @@ document.addEventListener('click', async e => { const b = e.target.closest('[dat
   if (d.tfOk || d.tfNo) { if (!esGerencia()) return toast('Solo Gerencia o Calidad, con la clave');
     if (confirm(`¿${d.tfOk ? 'Aprobar' : 'Rechazar'} esta salida fuera del horario?\n\nQueda registrado con su nombre y la hora.`)) { await marcarRevisado((d.tfOk ? 'salok|' : 'salno|') + (d.tfOk || d.tfNo)); pinta(); } return; }
   const id = d.tfGuardar || d.tfQuitar, v = viajePorId(id); if (!v) return;
+  // 2-dic (auditoría de botones): «Guardar» dos veces quitaba y volvía a poner la salida (y fuera de horario mandaba dos correos): una a la vez por viaje
+  return unaVez('tf|' + id, async () => {
   const viejas = (salidaDe(v) || {todas: []}).todas;
   if (d.tfQuitar) { if (!confirm('¿Quitar la salida programada para anotar otra?')) return; for (const k of viejas) await marcarRevisado(k); return pinta(); }
   const caja = b.closest('.tf-sal'), iso = (caja.querySelector('[data-tf-cuando]').value || '').slice(0, 16), motivo = (caja.querySelector('[data-tf-motivo]').value || '').replace(/[|\s]+/g, ' ').trim().slice(0, 80);
@@ -5525,7 +5587,7 @@ document.addEventListener('click', async e => { const b = e.target.closest('[dat
   if (ms < Date.now() - 36e5) return toast('Esa hora ya pasó: anote la salida que viene');
   if (!enHorarioManejo(ms) && !motivo) return toast(`Salir fuera de ${TRAFICO.desde} a. m. a ${TRAFICO.hasta - 12} p. m. necesita aprobación: escriba el motivo`);
   for (const k of viejas) await marcarRevisado(k);
-  await marcarRevisado('sal|' + id + '|' + iso + (motivo ? '|' + motivo : '')); pinta(); });
+  await marcarRevisado('sal|' + id + '|' + iso + (motivo ? '|' + motivo : '')); pinta(); }); });
 const proximaTf = x => x.F.find(f => !f.hecho) || null;
 function planViajeHtml(x){
   const {v, g, plan, F, sal} = x; if (x.sub) return '';
@@ -6185,13 +6247,19 @@ function bloqueNovedades(v){
 }
 document.addEventListener('click', e => { const b = e.target.closest('[data-tnov]'); if (!b) return;
   tipoNovedad = b.dataset.tnov; document.querySelectorAll('[data-tnov]').forEach(x => x.classList.toggle('on', x === b)); });
+// revisión: un nonce que cambia tras cada novedad guardada: el reintento de la misma es el mismo envío; escribir el mismo texto otra vez
+// a propósito (otra hora, «Conductor no contesta») es otra novedad
+let NOV_NONCE = uidNuevo();
 async function agregarNovedad(id){
   const t = $('#novTexto'), texto = t.value.trim(); if (!texto) { t.focus(); return; }
   const usuario = pedirUsuario('¿Quién eres? Queda como autor de la novedad'); if (!usuario) return;
   const btn = $('#novAgregar'); btn.disabled = true; btn.textContent = 'Guardando…';
+  let j;
+  // 2-dic (auditoría de botones): el servidor reconoce la misma novedad enviada otra vez (uid = viaje, tipo y texto) y no la repite
+  try { j = await api('novedadViaje', {id, usuario, tipo: tipoNovedad, texto, uid: uidDe('nov|' + NOV_NONCE + '|' + id + '|' + tipoNovedad + '|' + texto)}); if (!j.ok) throw new Error(j.error || 'error'); NOV_NONCE = uidNuevo(); }
+  catch(e) { toast('No se guardó la novedad: ' + e.message + '. Puede presionar otra vez: si alcanzó a guardarse, no se repite.', 7000); btn.disabled = false; btn.textContent = 'Agregar novedad'; return; }
+  // ya está guardada: lo que sigue (pintar, lo que dedujo LogxIA) no puede decir «No se guardó»
   try {
-    const j = await api('novedadViaje', {id, usuario, tipo: tipoNovedad, texto});
-    if (!j.ok) throw new Error(j.error || 'error');
     window.NOVEDADES = j.novedades || window.NOVEDADES;
     const v = viajePorId(id);
     v.ultimaNovedad = ahoraBogota().fecha + 'T' + ahoraBogota().hhmm;   // "sin actualizar" (dominio) ya la cuenta
@@ -6205,7 +6273,7 @@ async function agregarNovedad(id){
     if (dijo.length) { if (abierto && $('#novLista')) $('#novLista').insertAdjacentHTML('beforebegin', `<div class="nov-lx">🤖 <b>LogxIA</b> ${esc(dijo.join(' · '))}</div>`);
       if (lx.accion && await cargar() !== false) render();   // trae la acción nueva (Acciones y Mi turno)
       if (fechas.length) { await cargarPropuestas(1); render(); } }   // propuestas.js: el contador del botón
-  } catch(e) { toast('No se guardó la novedad: ' + e.message); btn.disabled = false; btn.textContent = 'Agregar novedad'; }
+  } catch(e) { console.warn('Después de guardar la novedad: ' + e); toast('Novedad guardada; recargue la página para verla', 6000); }
 }
 
 /* ---------- línea de tiempo del viaje: qué entra (novedades, cambios, correos de LogxIA, reprogramaciones, programación) ---------- */
@@ -7254,6 +7322,9 @@ async function aplicarAccion(b, previa, claves){   // previa: quien.js ya mostr�
     P.forEach(p => { const v = viajePorId(p.viajeId); if (v) { v[p.campo] = p.valor; anotarConfirmacion(v, p.campo, p.valor, usuario, fuenteDeOrigen(p.origen)); } }); etapasViajes();
     accionEnCurso = null;
     if (P.length < TODAS.length) { toast(`Guardó ${P.length} de ${TODAS.length} datos: la acción sigue pendiente`, 6000); return render(); }
+    // 2-dic (LX-0861): si la acción pide el contenedor y el viaje sigue sin él, los datos quedan guardados pero la acción no se cierra
+    const falta = faltaContenedorDeAccion(b);
+    if (falta) { toast(`Guardó ${P.length} dato${P.length === 1 ? '' : 's'}; la acción sigue pendiente: ${falta}`, 7000); return render(); }
     await marcarHecha(b.id, false, `aplicó ${j.aprobadas} dato${j.aprobadas === 1 ? '' : 's'} del correo`);
   } catch(e) { toast('No se pudo guardar: ' + e.message); }
 }
@@ -7505,7 +7576,7 @@ function siguenVigentes(){
 // de qué correo salió la cancelación de ese viaje y cómo decirlo
 const cuadroQueCancela = can => can.x.de || can.c;
 const textoCancelado = can => `Reckitt lo marcó CANCELADO en el cuadro del ${cuadroTxt(cuadroQueCancela(can))}` + (can.x.anterior ? `; el cuadro más nuevo (${cuadroTxt(can.c)}) ya no lo trae` : '');
-const observacionCancelado = (v, c, mesTxt) => `Cancelado por Reckitt en la programación de ${mesTxt} (correo ${c.fecha.slice(0, 10)})` + (v.observacion ? ' · antes: ' + String(v.observacion).slice(0, 120) : '');
+const observacionCancelado = (v, c, mesTxt) => observacionConBodega(`Cancelado por Reckitt en la programación de ${mesTxt} (correo ${c.fecha.slice(0, 10)})` + (v.observacion ? ' · antes: ' + String(v.observacion).slice(0, 120) : ''), bodegaCargue(v));   // 2-dic: conserva el lugar de llenado
 // "Cancelar el viaje" desde su tarjeta de la Bandeja: confirma, pide el nombre y lo cancela (STATUS y marca Estado), con el Historial a su nombre
 async function cancelarPorReckitt(id){
   const can = canceladosEnCuadro().get(id), v = viajePorId(id);
@@ -7540,7 +7611,31 @@ async function cancelarTodosPorReckitt(){
   } catch(e) { toast(`Se cancelaron ${hechos} de ${lista.length}: ${e.message}`, 8000); }
   await cargar(); render();
 }
-const abrirCuadroDeViaje = id => { const can = canceladosEnCuadro().get(id); if (can) abrirProgramacion(can.c); };
+const abrirCuadroDeViaje = id => { const can = canceladosEnCuadro().get(id) || lugarDistintoEnCuadro().get(id); if (can) abrirProgramacion(can.c); };
+
+// 2-dic (EXPO-023): los viajes abiertos, sin llenar todavía, cuyo lugar de llenado no es el del cuadro vigente de su mes: {c: cuadro, f: fila
+// de la comparación con f.lugar = {antes, cuadro}}. La Bandeja los muestra con «Cambiar a DHL» (o a planta).
+const lugarTxt = b => /^planta$/i.test(b || '') ? 'Planta Reckitt' : b;
+function lugarDistintoEnCuadro(){
+  const M = new Map();
+  if (window.MODO_CLIENTE || !claveActual()) return M;
+  if (!CUADROS_PROG || Date.now() - CUADROS_PROG.t > CUADROS_PROG_MIN * 60e3) { pedirCuadrosProg(); if (!CUADROS_PROG) return M; }
+  CUADROS_PROG.correos.forEach(c => { try { (compararVigente(c).filas || []).forEach(f => { if (f.lugar && f.v && vigente(f.v) && !M.has(f.v.id)) M.set(f.v.id, {c, f}); }); } catch(e) {} });
+  return M;
+}
+async function cambiarLugarPorCuadro(id){
+  const L = lugarDistintoEnCuadro().get(id), v = viajePorId(id);
+  if (!L || !v) return toast('El cuadro ya no dice otro lugar de llenado para ese viaje');
+  const {c, f} = L, mesTxt = mesDeCuadro(c), nuevo = lugarTxt(f.lugar.cuadro);
+  const obs = observacionConBodega(v.observacion, f.lugar.cuadro);
+  if (!await preguntarSiNo(`¿Cambiar el lugar de llenado de ${id} a ${nuevo}?\n\nEl cuadro de Jhonier del ${cuadroTxt(c)} dice ${nuevo}; el viaje dice ${lugarTxt(f.lugar.antes)}.\n\nLa observación del viaje queda: «${obs || '(vacía)'}»${v.placa ? `\n\nAvísele al conductor (${v.placa}${v.conductor ? ', ' + v.conductor : ''}).` : ''}`, `Sí, cambiar a ${nuevo}`)) return;
+  const usuario = pedirUsuario('¿Quién eres? Queda como quien cambió el lugar de llenado'); if (!usuario) return;
+  try {
+    const j = await api('update', {id, cambios: {observacion: obs}, fuente: 'programacion', usuario: `${usuario} (lugar, cuadro ${c.fecha.slice(5, 10)})`});   // cabe en 60 caracteres
+    if (!j.ok) throw new Error(j.error || 'error');
+    toast(`${id}: se llena en ${nuevo}${v.placa ? ' · avísele al conductor' : ''}`, 6000); await cargar(); render();
+  } catch(e) { toast('No se pudo cambiar: ' + e.message); }
+}
 
 // programación mensual: busca el cuadro del mes en los correos; si ya está aplicado, ofrece cerrar la acción
 async function atajoProgramacion(b){
@@ -7616,7 +7711,7 @@ function compararProgramacion(c){
   const terminado = progTerminado;
   // primero se emparejan las filas que traen un booking que ya está en un viaje (así una fila sin booking no se lleva ese viaje)
   // varios contenedores con el mismo booking: primero el de la misma bodega de cargue (planta o DHL…), luego el de fecha más cercana
-  const bodegaDe = bodegaViajeProg, bodegaFila = bodegaFilaProg;
+  const bodegaDe = v => lugarClave(bodegaViajeProg(v)), bodegaFila = r => lugarClave(bodegaFilaProg(r));   // 2-dic: «Reckitt» = planta
   const cerca = (x, r) => Math.abs(new Date(x.fechaCargue) - new Date(r.fechaCargue));
   const sinBk = x => !bookingReal(x);   // dominio: la misma regla del servidor
   const anuladoDe = r => !sinBk(r.booking) && viajes.find(v => v.operacion==='EXPO' && situacion(v)==='Cancelado' && eq(v.booking, r.booking) && eq(bodegaDe(v), bodegaFila(r)));
@@ -7676,8 +7771,20 @@ function compararProgramacion(c){
     Object.keys(cambios).forEach(k => { const h = deDocumento(v, k); if (h) { doc[k] = {cuadro: cambios[k], h}; delete cambios[k]; } });
     if (reusar) cambios.situacion = 'Abierto';
     if (String(v.mesProg||'').slice(0, 7) !== mes) cambios.mesProg = mes;   // la hoja lo guarda como fecha (1.º del mes)
+    // 2-dic (EXPO-023: se creó en planta y Jhonier lo pasó a DHL en los cuadros del 23 y 28-nov; la comparación decía «igual»): el lugar de
+    // llenado se usaba solo para emparejar. Ahora también se compara, mientras el contenedor no se haya llenado (después es un hecho), y
+    // solo si la fila y el viaje tienen el MISMO booking: sin booking la programación es tentativa y dos filas gemelas (mismo destino,
+    // fecha y nave) pueden cruzarse entre planta y DHL; ahí el cambio de lugar sería falso.
+    // revisión: si la fila no trae bodega (columna vacía o tabla de otro formato) no se compara (antes la volvía «planta»); y el lugar se
+    // compara por su clave (dominio lugarClave: «Reckitt» = planta, «DHL vie 6 nov» = DHL)
+    let lugar = null;
+    const mismoBooking = !!bookingReal(r.booking) && bookingReal(r.booking) === bookingReal(v.booking);
+    if (mismoBooking && String(r.bodega || '').trim() && !cumplido(v, 'fechaCargue') && lugarClave(bodegaFilaProg(r)) !== lugarClave(bodegaViajeProg(v))) {
+      lugar = {antes: bodegaViajeProg(v), cuadro: bodegaFilaProg(r)};
+      cambios.observacion = observacionConBodega(v.observacion, lugar.cuadro);
+    }
     const hay = Object.keys(cambios).length;
-    return {r, v, accion: reusar ? 'reusar' : hay ? 'cambiar' : Object.keys(doc).length ? 'documento' : 'igual', cambios, doc};
+    return {r, v, accion: reusar ? 'reusar' : hay ? 'cambiar' : Object.keys(doc).length ? 'documento' : 'igual', cambios, doc, lugar};
   }
   // 19-nov (pedido del usuario: "en el correo de Jhonier venían 3 cancelados, ¿no se están detectando?"): Jhonier cancela un cargue
   // poniendo CANCELADO donde iba la fecha de cargue. Antes esas filas se leían como "contenedores sin fecha: pídale la fecha a Jhonier"
@@ -7722,7 +7829,7 @@ function pintarProgramacion(){
     const [txt, col] = ET[f.accion], movFecha = f.v && ['fechaCargue','fechaRetiro'].some(k => k in (f.cambios||{}) && f.v[k]);
     const det = f.accion==='crear' ? `<span class="sub">Retiro del vacío ${fd(addDias(f.r.fechaCargue, -1))}${f.r.bodega && !/planta/i.test(f.r.bodega) ? ' · bodega '+esc(f.r.bodega) : ''}</span>`
       : `<b>${esc(f.v.id)}</b> ${f.v.placa ? `<span class="sub">${esc(f.v.placa)}</span>` : ''}${f.accion==='reusar' ? ' <span class="sub">(esperaba fecha: se reabre)</span>' : ''}<br>`
-        + Object.entries(f.cambios||{}).filter(([k]) => k!=='situacion').map(([k, x]) => `<span class="sub">${esc((CAMPOS_PROG.find(c => c[0]===k)||[k,k])[1])}: ${esc(k==='mesProg' ? (f.v[k] ? nombreMes(String(f.v[k]).slice(0, 7)) : '—') : fv(f.v[k]))} → <b>${esc(k==='mesProg' ? nombreMes(x) : fv(x))}</b></span>`).join('<br>') + notaDoc(f, i);
+        + Object.entries(f.cambios||{}).filter(([k]) => k!=='situacion').map(([k, x]) => k === 'observacion' && f.lugar ? `<span class="sub">Lugar de llenado: ${esc(lugarTxt(f.lugar.antes))} → <b>${esc(lugarTxt(f.lugar.cuadro))}</b></span>` : `<span class="sub">${esc((CAMPOS_PROG.find(c => c[0]===k)||[k,k])[1])}: ${esc(k==='mesProg' ? (f.v[k] ? nombreMes(String(f.v[k]).slice(0, 7)) : '—') : fv(f.v[k]))} → <b>${esc(k==='mesProg' ? nombreMes(x) : fv(x))}</b></span>`).join('<br>') + notaDoc(f, i);
     // "Manda el documento": la fila se puede marcar (sin marcar por defecto); marcarla usa lo del cuadro en todos sus datos
     return `<tr><td><input type="checkbox" data-pi="${i}" ${['igual', 'anulado'].includes(f.accion) ? 'disabled' : f.accion==='documento' ? `onchange="marcarFilaDocProg(${i}, this.checked)"` : PROG.viejo ? '' : 'checked'}></td><td>${f.r.n}</td><td style="white-space:nowrap">${fd(f.r.fechaCargue)}</td>
       <td>${esc(f.r.pais)}<br><span class="sub">${esc(f.r.unidad)}</span></td><td>${esc(f.r.mn||'—')}<br><span class="sub">cierre ${fd(f.r.cierreDoc)} · ETD ${fd(f.r.etd)}</span></td>
@@ -8682,13 +8789,17 @@ function pintarRespaldo(){
     catch (e) { if (RESP !== R) return; R.arch = {nombre: R.archivo.nombre, texto: '', leido: false, yaGuardado: ''}; toast('No se pudo leer el documento en el servidor: se comparó solo el nombre del archivo', 5000); }
     R.leyendo = false; pintarRespaldo(); };
 }
+// 2-dic (auditoría de botones): la misma carga confirmada otra vez (reintento) no deja otra fila en Cargas confirmadas ni en Documentos
+// revisión: con lo que el servidor anota del viaje (contenedor, sello, placa): corregirlos y reconfirmar es otra carga
+const uidCarga = (id, archivo, tipo) => { const v = viajePorId(id) || {};
+  return uidDe('carga|' + id + '|' + (tipo || '') + '|' + (archivo ? archivo.nombre + '|' + String(archivo.base64 || '').length : 'sin documento') + '|' + [v.contenedor, v.sello, v.placa].join('|')); };
 // resolver: sin guardar (confirmar la carga que ya está) o guardar; el guardado lo hace la ventana del viaje al repetir su botón
 async function resolverRespaldo(){
   const R = RESP; if (!R) return; const res = respRevision();
   const control = {nivel: res.nivel, resumen: (res.filas || []).filter(f => f.nivel !== 'verde').map(f => f.msg).join(' · ') || 'Todo coincide', salto: res.nivel === 'verde' || (res.nivel === 'amarillo' && R.archivo) ? null : REV_SALTO};
   const dato = {archivo: R.archivo, tipo: R.tipo, control};
   if (R.soloConfirmar) { const b = $('#rpGuardar'); b.disabled = true; b.textContent = 'Anotando…';
-    try { const j = await api('confirmarCarga', {id: R.v.id, archivo: R.archivo, tipoDoc: R.tipo, control, usuario: R.usuario}); if (!j.ok) throw new Error(j.error || 'error');
+    try { const j = await api('confirmarCarga', {id: R.v.id, archivo: R.archivo, tipoDoc: R.tipo, control, usuario: R.usuario, uid: uidCarga(R.v.id, R.archivo, R.tipo)}); if (!j.ok) throw new Error(j.error || 'error');
       window.CARGAS = (window.CARGAS || []).filter(c => c.viaje !== R.v.id).concat(j.carga ? [j.carga] : []); cerrarRespaldo(); toast(R.archivo ? '✓ Carga confirmada con el documento' : '✓ Carga anotada sin documento', 5000); if (editId === R.v.id) abrir(R.v.id); }
     catch (e) { toast('No se pudo anotar: ' + e.message, 6000); pintarRespaldo(); }
     return; }
@@ -8697,7 +8808,7 @@ async function resolverRespaldo(){
 // después de guardar los datos en el viaje: el servidor anota la carga con lo que el viaje tiene ahora (viaje.js)
 async function anotarCargaTrasGuardar(id, cambios, usuario){
   const ok = RESP_OK; if (!ok || ok.id !== id || ok.firma !== firmaCambios(cambios) || Date.now() - ok.t > 6e5) return; RESP_OK = null;
-  try { const j = await api('confirmarCarga', {id, archivo: ok.archivo, tipoDoc: ok.tipo, control: ok.control, usuario}); if (!j.ok) throw new Error(j.error || 'error');
+  try { const j = await api('confirmarCarga', {id, archivo: ok.archivo, tipoDoc: ok.tipo, control: ok.control, usuario, uid: uidCarga(id, ok.archivo, ok.tipo)}); if (!j.ok) throw new Error(j.error || 'error');
     window.CARGAS = (window.CARGAS || []).filter(c => c.viaje !== id).concat(j.carga ? [j.carga] : []); toast(ok.archivo ? '✓ Guardado y carga confirmada con el documento' : '✓ Guardado; carga anotada sin documento', 6000); }
   catch (e) { toast('Se guardó el dato, pero no se pudo anotar la carga: ' + e.message, 7000); }
 }
@@ -9062,7 +9173,7 @@ montarDevolucion();
 // Al recargar guarda la vista, el modo, los filtros y el punto de la página (sessionStorage rkt-estado) e inicio.js los devuelve:
 // se ve igual que antes. La dirección nueva (?v=<nueva>) evita la copia guardada del navegador y de GitHub Pages. La sesión
 // "Ingresar como" se conserva. En la copia local sin publicar (app/index.html) no hace nada.
-const VERSION_TABLERO = 'c1d214deee';
+const VERSION_TABLERO = '4e3f5ba81f';
 const REVISAR_VERSION_MIN = 5;
 const ocupado = () => !!document.querySelector('.ov.open, #chat.open') || !!($('#mNCambios') && $('#mNCambios').textContent);
 // lo que se ve ahora (vista, modo, filtros, punto de la página), para dejarlo igual después de recargar (inicio.js restaurarEstado)
@@ -10880,7 +10991,8 @@ function cambiosDeAccion(b){
     const R = compararVigente(c);   // su cuadro, con lo que cuadros posteriores cambiaron de esos viajes
     const filas = R.filas.map((f, idx) => ({f, idx})).filter(({f}) => CAMBIOS_QH.includes(f.accion)).map(({f, idx}) => f.accion === 'crear'
       ? {idx, viaje: 'Nuevo', nombre: [f.r.pais, f.r.unidad].filter(Boolean).join(' '), campos: [['Se crea el viaje', null, 'llenado ' + fv(f.r.fechaCargue) + (f.r.mn ? ' · ' + f.r.mn : '')]]}
-      : {idx, viaje: f.v.id, nombre: f.v.pais || '', campos: Object.entries(f.cambios || {}).filter(([k]) => k !== 'situacion').map(([k, x]) => [campoProg(k), verProg(k, f.v[k]), verProg(k, x)])});
+      : {idx, viaje: f.v.id, nombre: f.v.pais || '', campos: Object.entries(f.cambios || {}).filter(([k]) => k !== 'situacion').map(([k, x]) => k === 'observacion' && f.lugar
+        ? ['Lugar de llenado', lugarTxt(f.lugar.antes), lugarTxt(f.lugar.cuadro)] : [campoProg(k), verProg(k, f.v[k]), verProg(k, x)])});
     return {tipo: 'programacion', c, R, filas, viejo};
   }
   return null;
@@ -10946,6 +11058,12 @@ async function confirmarHecha(id){
   if (a && a[0] === 'programacion' && !CUADROS_PROG) await pedirCuadrosProg();   // sin los cuadros no hay con qué comparar
   // 19-nov (revisión): si no llegaron, no se cierra "a ciegas" una acción que pide verificar contra el cuadro de Reckitt
   if (a && a[0] === 'programacion' && !CUADROS_PROG && !window.MODO_CLIENTE) return toast('No pude traer el cuadro de Reckitt para verificar. Intente en un momento o use "Revisar programación".', 6000);
+  // 2-dic (LX-0861): la acción pide el contenedor y el viaje sigue sin él: se dice antes de cerrarla
+  const sinCont = !(a && a[0] === 'programacion') && faltaContenedorDeAccion(b);   // la de programación sigue su propia verificación (abajo)
+  if (sinCont) {
+    if (!await preguntarSiNo(`Esta acción pide el número de contenedor y ${sinCont}.\n\n¿Cerrarla de todas formas?`, 'Sí, cerrarla')) return;
+    return marcarHecha(id, false, `cerrada sin el contenedor: ${sinCont}`);
+  }
   const c = cambiosDeAccion(b);
   // 23-nov (auditoría): con un cuadro más nuevo sin leer no hay filas que comparar y la acción se cerraba sin preguntar ni dejar nota
   if (c && c.viejo && c.viejo.motivo === 'sinLeer') {
@@ -11377,10 +11495,16 @@ function armarBandeja(){
   // 19-nov ("está pidiendo vehículo"): EXPO-017 pedía vehículo y confirmar pasos aunque Reckitt ya lo había cancelado en el cuadro de Jhonier
   // (programacion.js canceladosEnCuadro). Su tarjeta empieza con "Reckitt canceló este contenedor" y "Cancelar el viaje"; mientras tanto no se le
   // pide vehículo, pasos ni datos que faltan (abajo, antes de ordenar). Con vehículo o ya ejecutado sí se sigue trabajando, con el aviso.
-  const CANCELA = canceladosEnCuadro();
+  const CANCELA = canceladosEnCuadro(), LUGAR = lugarDistintoEnCuadro();
   vivos.forEach(v => {
     const hijos = hijosDe(v), todos = [v, ...hijos];
     const canc = CANCELA.get(v.id);
+    // 2-dic (EXPO-023): el cuadro vigente de Jhonier dice otro lugar de llenado (programacion.js lugarDistintoEnCuadro)
+    const lug = !canc && LUGAR.get(v.id);
+    if (lug) { const nuevo = lugarTxt(lug.f.lugar.cuadro), pronto = v.fechaCargue && diffDias(v.fechaCargue) <= 2;
+      add(v, {b: 'nocoincide', k: 'lugar|' + v.id, area: 'Operaciones', urgente: !!pronto, hacer: `El cuadro de Jhonier dice que se llena en ${esc(nuevo)}: corrija el viaje y avísele al conductor`,
+        html: `${desdeCuando(lug.c.fecha)}<b>Lugar de llenado: el viaje dice ${esc(lugarTxt(lug.f.lugar.antes))}, el cuadro dice ${esc(nuevo)}</b> <span class="sub">(cuadro del ${esc(cuadroTxt(lug.c))}${v.fechaCargue ? ' · llenado ' + esc(fd(v.fechaCargue)) : ''}${v.placa ? ' · ' + esc(v.placa) : ''})</span>`,
+        acc: btnT(`Cambiar a ${esc(nuevo)}`, `data-b-lugar="${v.id}"`, 'Corrige el lugar de llenado del viaje, a su nombre') + btnT('Ver el cuadro de Jhonier', `data-b-cuadro="${v.id}"`, 'Abre la programación') + btnT('Abrir el viaje', `data-b-abrir="${v.id}"`)}); }
     if (canc) add(v, {b: 'nocoincide', k: 'canc|' + v.id, area: 'Operaciones', urgente: true, hacer: 'Reckitt canceló este contenedor: cancele el viaje',
       html: `${desdeCuando(cuadroQueCancela(canc).fecha)}<b>Reckitt lo canceló en la programación</b> <span class="sub">de ${esc(nombreMes(claveCuadro(cuadroQueCancela(canc)).slice(5)))} (${esc(cuadroQueCancela(canc).firma || 'Reckitt')}). ${esc(textoCancelado(canc))}.</span>`
         + (canc.x.conMovimiento ? `<br><span style="color:var(--warn)">⚠ ${v.placa ? 'Ya tiene vehículo (' + esc(v.placa) + ')' : 'Ya se ejecutó'}: confírmelo con Reckitt antes de cancelar.</span>` : '<br><span class="sub">Mientras no se cancele, no se le pide vehículo ni confirmar pasos.</span>'),
@@ -11689,9 +11813,13 @@ async function aplicarDecision(v, area, A, R, usuario){
       // "revise los datos del correo": se cierra solo cuando al viaje ya no le quedan datos de Operaciones por decidir
       ...((area && area !== 'Operaciones') || PROP.some(p => todos.some(x => x.id === p.viajeId) && areaProp(p) === 'Operaciones') ? []
         : (window.BITACORA || []).filter(b => b.estadoAccion !== 'Hecha' && /llenar datos desde correos/i.test(b.accion) && todos.some(x => x.id === viajeDeAccion(b)?.id)).map(b => b.id))].filter(Boolean))];
+    // 2-dic: la que pide el contenedor sigue pendiente mientras el viaje no lo tenga (dominio faltaContenedorDeAccion; LX-0861)
+    const siguen = [];
     for (const lx of ids) { const b = accionPorId(lx);
-      if (b && b.estadoAccion !== 'Hecha' && !datosDeAccion(b).length) await marcarHecha(lx, false, `${A.length && !R.length ? 'guardó' : R.length && !A.length ? 'descartó' : 'decidió'} los datos del correo en la Bandeja`); }
-    toast([A.length ? `${j.aprobadas} dato${j.aprobadas === 1 ? '' : 's'} guardado${j.aprobadas === 1 ? '' : 's'}` : '', R.length ? `${j.rechazadas} dejado${j.rechazadas === 1 ? '' : 's'} como estaba${j.rechazadas === 1 ? '' : 'n'}` : ''].filter(Boolean).join(' · '));
+      if (b && b.estadoAccion !== 'Hecha' && !datosDeAccion(b).length) { const f = faltaContenedorDeAccion(b); if (f) { siguen.push(`${lx}: ${f}`); continue; }
+        await marcarHecha(lx, false, `${A.length && !R.length ? 'guardó' : R.length && !A.length ? 'descartó' : 'decidió'} los datos del correo en la Bandeja`); } }
+    toast([A.length ? `${j.aprobadas} dato${j.aprobadas === 1 ? '' : 's'} guardado${j.aprobadas === 1 ? '' : 's'}` : '', R.length ? `${j.rechazadas} dejado${j.rechazadas === 1 ? '' : 's'} como estaba${j.rechazadas === 1 ? '' : 'n'}` : '',
+      siguen.length ? `la acción sigue pendiente: ${siguen.join(' · ')}` : ''].filter(Boolean).join(' · '), siguen.length ? 7000 : undefined);
     render();
   } catch(e) { toast('No se pudo guardar: ' + e.message); }
 }
@@ -11713,6 +11841,7 @@ $('#bandeja').onclick = e => {
   // (antes un doble clic repetía la decisión o la cancelación y daba un aviso de error espurio)
   else if (d.bCancelar) unaVez('canc|' + d.bCancelar, () => cancelarPorReckitt(d.bCancelar));   // programacion.js
   else if (d.bCuadro) abrirCuadroDeViaje(d.bCuadro);
+  else if (d.bLugar) unaVez('lugar|' + d.bLugar, () => cambiarLugarPorCuadro(d.bLugar));   // programacion.js
   else if (d.bCancelartodos) unaVez('canc|todos', () => cancelarTodosPorReckitt());
   else if (d.bElegir) unaVez('elegir|' + d.bElegir, () => guardarElegidos(d.bElegir));
   else if (d.bElegirno) unaVez('elegir|' + d.bElegirno, () => guardarDatosMarcados(d.bElegirno, true));

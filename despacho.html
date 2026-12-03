@@ -464,7 +464,11 @@ function telDe(conductor, placa) {
   const d = D.directorio.find(x => conductor && n(x.conductor) === n(conductor)) || D.directorio.find(x => placa && n(x.placa) === n(placa));
   return d ? d.telefono : '';
 }
+// revisión (2-dic): un nonce por formulario abierto: volver a un valor anterior (cita A → B → A) o crear otra asignación igual después de
+// anular la primera es otro envío; reintentar lo mismo en el mismo formulario no
+let ASIG_NONCE = '';
 function formulario(token, viajeId, pre) {
+  ASIG_NONCE = uidNuevo();
   const a = token ? D.asignaciones.find(x => x.token === token) : null;
   const v = viajeId ? D.viajes.find(x => x.id === viajeId) : null;
   const o = a || (v ? { operacion: v.operacion, booking: v.booking, placa: v.placa, conductor: v.conductor, viajeId: v.id,
@@ -517,17 +521,21 @@ function leerArchivo(file) {
 async function guardarAsig(e, token) {
   e.preventDefault();
   const f = e.target, b = $('#bguardar');
+  let r;
   b.disabled = true; b.textContent = 'Guardando…';
   try {
     const datos = { action: 'asignar', token: token || undefined };
     ['operacion', 'booking', 'placa', 'conductor', 'telefono', 'contenedor', 'cita', 'lugarCita', 'instrucciones', 'viajeId'].forEach(k => datos[k] = f[k].value);
     datos.archivosNuevos = await Promise.all([...f.archivos.files].map(leerArchivo));
     datos.quitarArchivos = [...f.querySelectorAll('[name=quitar]:checked')].map(x => x.value);
-    const r = await postear(datos);
+    // 2-dic (auditoría de botones): si la respuesta se pierde y se presiona «Reintentar», el servidor reconoce el mismo envío y no crea otra
+    // asignación con otro enlace (uid = lo que se envía; los archivos por nombre y tamaño)
+    datos.uid = uidDe('asig|' + ASIG_NONCE + '|' + JSON.stringify(Object.assign({}, datos, { archivosNuevos: datos.archivosNuevos.map(a => [a.nombre, String(a.base64 || '').length]) })));
+    r = await postear(datos);
     if (!r.ok) throw new Error(r.error);
-    await cargar(true);
-    whatsapp(r.token, !r.nueva);
-  } catch (err) { b.disabled = false; b.textContent = 'Reintentar'; toast('Error: ' + err.message); }
+  } catch (err) { b.disabled = false; b.textContent = 'Reintentar'; toast('Error: ' + err.message); return; }
+  // guardada: recargar y abrir WhatsApp ya no pueden decir «Error» ni invitar a reintentar
+  try { await cargar(true); whatsapp(r.token, !r.nueva); } catch (e) { toast('Asignación guardada; recargue para enviar el WhatsApp'); }
 }
 
 // el enlace (app Viajes ETP con el código) y el mensaje los arma el servidor (Conductores.gs: mensajeConductor_), iguales a los del
@@ -548,7 +556,11 @@ function whatsapp(token, actualizacion) {
       <a class="b b-wa" target="_blank" href="${wa}" onclick="setTimeout(cerrarVentana,300)">💬 Abrir WhatsApp</a></div>`);
 }
 
-async function cerrar(token, accion) {
+// 2-dic (auditoría de botones): Terminar / Anular y la revisión de identidad, un clic a la vez (el segundo repetía el evento)
+const ENVIANDO_D = new Set();
+async function unaVezD(clave, fn) { if (ENVIANDO_D.has(clave)) return; ENVIANDO_D.add(clave); try { return await fn(); } finally { ENVIANDO_D.delete(clave); } }
+const cerrar = (token, accion) => unaVezD('cerrar|' + token, () => cerrarAhora(token, accion));
+async function cerrarAhora(token, accion) {
   const a = D.asignaciones.find(x => x.token === token);
   if (!confirm(`${accion === 'anular' ? '¿Anular' : '¿Dar por terminada'} la asignación del booking ${a.booking} (${a.placa})?${accion === 'anular' ? '\nEl enlace del conductor dejará de funcionar.' : ''}`)) return;
   const r = await postear({ action: accion, token });
@@ -580,7 +592,8 @@ function revisar(token) {
       <button class="b b-pri" style="background:var(--ok);border-color:var(--ok)" onclick="decidir('${token}', true)">✔ Coincide</button></div>`);
   cargarFotos();
 }
-async function decidir(token, aprobado) {
+const decidir = (token, aprobado) => unaVezD('identidad|' + token, () => decidirAhora(token, aprobado));
+async function decidirAhora(token, aprobado) {
   const r = await postear({ action: 'revisarIdentidad', token, aprobado });
   if (!r.ok) return toast('Error: ' + r.error);
   cerrarVentana(); toast(aprobado ? 'Identidad aprobada' : 'Rechazada: el conductor deberá repetirla');
