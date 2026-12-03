@@ -2910,6 +2910,19 @@ const DATOS_ANOTAR = [
 // placa): no se ofrece crearlo otra vez (quedaría repetido); la acción dice cuál es y el equipo la cierra con un clic.
 // Cuenta también un viaje CERRADO (ya se hizo y hasta se facturó: pasó con EXPO-001 y la acción LX-0060); uno cancelado no
 const pideCrearViaje = b => esTipoAccion(b, 'crearViaje', /(^|:\s*)crear (en el tablero )?(el )?viaje|crear viaje nuevo/i.test(b.accion));
+// 3-dic (IMPO-032): «Buscar correos ahora» ofreció «Crear importación» con una respuesta en un hilo de septiembre (Reckitt preguntaba por la
+// devolución de un contenedor ya devuelto, y el último mensaje era la respuesta de Entrapetrol). El servidor manda cuándo empezó el hilo
+// (hiloDesde) y si el mensaje es del equipo (delEquipo). Devuelve por qué ese correo puede no ser una orden nueva, o ''. Solo avisa: no bloquea.
+// Revisión: en el buzón real del último mes las conversaciones de un pedido duran hasta 17 días (revalidación, bodegajes, ARIM): el umbral
+// es 30. Que el último mensaje sea del equipo no avisa por sí solo (es lo normal: «recibido, programamos»); se dice solo junto al hilo viejo.
+// El aviso de pedido en proceso (nacionalización) puede tardar semanas antes del viaje: no avisa.
+const HILO_VIEJO_DIAS = 30;
+function avisoHiloCorreo(c) {
+  if (!c || !c.hiloDesde || !c.fecha || c.tipo === 'Pedido en proceso') return '';
+  const dias = Math.round((new Date(String(c.fecha).slice(0, 10) + 'T12:00') - new Date(c.hiloDesde + 'T12:00')) / 864e5);
+  if (!(dias > HILO_VIEJO_DIAS)) return '';
+  return `la conversación empezó el ${fd(c.hiloDesde)}, ${dias} días antes de este correo` + (c.delEquipo ? ', y este último mensaje es una respuesta de Entrapetrol, no del cliente' : '');
+}
 function yaCreado(b, lista){
   if (!pideCrearViaje(b)) return null;
   const d = datoDeAccion(b), fuerte = d.viajeId || compacto(d.pedido) || CLAVES_VIAJE.some(k => compacto(d[k]));
@@ -7999,7 +8012,9 @@ function pintarBarrido(){
     let estado = '', botones = '';
     // un pedido con varios contenedores es un viaje por contenedor: lo que aún no tiene viaje se crea uno por uno (22-nov, pedido 11682)
     const faltan = contenedoresDeCorreo(c).filter(x => c.viajeId || x !== contenedorReal(c.contenedor)), porContenedor = !c.viajeId && faltan.length >= 2 && !c.contenedor;
-    const btnC = x => `<button class="btn primary" style="margin:4px 4px 0 0;padding:3px 10px" data-act="crearcont" data-i="${i}" data-c="${x}">Crear viaje del contenedor ${x}</button>`;
+    // 3-dic (IMPO-032, dominio avisoHiloCorreo): si el correo sin viaje puede no ser una orden nueva, se dice por qué y ningún botón de crear es el principal
+    const aviso = c.viajeId || c.tipo === 'Programación' || c.tipo === 'Comodato' ? '' : avisoHiloCorreo(c);
+    const btnC = x => `<button class="btn${aviso ? '' : ' primary'}" style="margin:4px 4px 0 0;padding:3px 10px" data-act="crearcont" data-i="${i}" data-c="${x}">Crear viaje del contenedor ${x}</button>`;
     if (c.viajeId) {
       const ch = cambiosDeCorreo(c), n = Object.keys(ch).length;
       estado = `<span style="color:var(--ok);font-weight:600">✓ ${esc(c.viajeId)}</span>` +
@@ -8013,7 +8028,8 @@ function pintarBarrido(){
       estado = '<span class="sub">Dato de devolución</span>';
     } else {
       estado = `<span style="color:var(--bad);font-weight:600">${c.tipo==='Nueva exportación' ? 'Booking' : 'Pedido'} no está en la base</span>`;
-      botones = porContenedor ? '' : btn(c.tipo==='Nueva exportación' ? 'Crear exportación' : 'Crear importación', 'crear', i, true);
+      if (aviso) estado += `<br><span style="color:var(--warn);font-weight:600">⚠ Puede no ser una orden nueva: ${esc(aviso)}.</span><br><span class="sub">Lea el correo. Si es una pregunta o un reclamo sobre una operación anterior, no cree nada: responda el correo o cierre su acción en la Bandeja, si la hay.</span>`;
+      botones = porContenedor ? '' : btn(c.tipo==='Nueva exportación' ? 'Crear exportación' : 'Crear importación', 'crear', i, !aviso);
     }
     if (faltan.length) { estado += `${estado ? '<br>' : ''}<span style="color:var(--bad);font-weight:600">Falta el viaje de ${faltan.length === 1 ? 'otro contenedor' : faltan.length + ' contenedores'} de este pedido</span>`; botones += faltan.filter(x => !(!c.viajeId && x === contenedorReal(c.contenedor))).map(btnC).join(''); }
     botones += btn('Ver correo', 'ver', i);
@@ -9173,7 +9189,7 @@ montarDevolucion();
 // Al recargar guarda la vista, el modo, los filtros y el punto de la página (sessionStorage rkt-estado) e inicio.js los devuelve:
 // se ve igual que antes. La dirección nueva (?v=<nueva>) evita la copia guardada del navegador y de GitHub Pages. La sesión
 // "Ingresar como" se conserva. En la copia local sin publicar (app/index.html) no hace nada.
-const VERSION_TABLERO = '4e3f5ba81f';
+const VERSION_TABLERO = 'd6715efdd0';
 const REVISAR_VERSION_MIN = 5;
 const ocupado = () => !!document.querySelector('.ov.open, #chat.open') || !!($('#mNCambios') && $('#mNCambios').textContent);
 // lo que se ve ahora (vista, modo, filtros, punto de la página), para dejarlo igual después de recargar (inicio.js restaurarEstado)
@@ -11320,7 +11336,7 @@ const BLOQUES = [
   // 10-nov ("¿dónde quedó eso?... sí, destaca, y también las reprogramaciones"): la programación nueva de Reckitt y los cambios de
   // fecha que pide el cliente salían como un pedido más, perdidos entre los demás. Van primero, en su propia tarjeta y en rojo.
   ['programacion', '📅 Programación', 'p-bad', 'Reckitt mandó una programación nueva o movió una fecha: se revisa y se aplica en el tablero. Nada se crea solo'],
-  ['crear', 'Por crear', 'p-acc', 'El correo pide un viaje que no está en la base'],
+  ['crear', 'Por crear', 'p-acc', 'Un correo de un pedido que no está en la base: si es un pedido nuevo, se crea el viaje'],
   ['tomar', 'Por tomar', 'p-acc', 'Viaje nuevo: nadie del equipo lo ha tomado'],
   ['vehiculo', 'Sin vehículo', 'p-bad', `Arranca en ${HORAS_COBERTURA} h o menos y no tiene placa`],
   ['sinact', '⚠ Sin actualizar', 'p-bad', 'La fecha del paso ya pasó y el viaje no registra que se hizo (la misma alerta de la Torre de Control)'],
@@ -11459,7 +11475,8 @@ function armarBandeja(){
   const GRUPOS = new Map();   // clave del pedido → {crear: [acciones que piden crear], sueltas: [acciones que esperan el viaje]}
   const grupo = k => { if (!GRUPOS.has(k)) GRUPOS.set(k, {crear: [], sueltas: []}); return GRUPOS.get(k); };
   B.forEach(b => { if (pideCrearViaje(b) && !yaCreado(b)) { const k = claveSinViaje(b); if (k) grupo(k).crear.push(b); } else if (sueltaSinViaje(b)) grupo(claveSinViaje(b)).sueltas.push(b); });
-  const lineaEspera = b => `<br><span class="sub">↳ espera el viaje · ${esc(b.id)} · ${esc(String(b.accion).replace(/^(Operaciones|Facturación|Gerencia):\s*/i, ''))} · ${esc(b.remitente || '')} ${verCorreo(b)} ${accHecha(b)}</span>`;
+  const lineaAccion = (b, que) => `<br><span class="sub">↳ ${que} · ${esc(b.id)} · ${esc(String(b.accion).replace(/^(Operaciones|Facturación|Gerencia):\s*/i, ''))} · ${esc(b.remitente || '')} ${verCorreo(b)} ${accHecha(b)}</span>`;
+  const lineaEspera = b => lineaAccion(b, 'espera el viaje');   // bajo una acción de LogxIA que sí pide crear el viaje
 
   // 1 · Por crear: el correo pide un viaje que no existe (acción "Crear viaje" o "Crear viaje nacional" sin viaje)
   B.filter(b => (pideCrearViaje(b) && !yaCreado(b)) || ((atajoDe(b) || [])[0] === 'nacional')).forEach(b => {
@@ -11474,8 +11491,13 @@ function armarBandeja(){
     const s0 = g.sueltas[0], d = datoDeAccion(s0), op = g.sueltas.map(operacionAccion).find(Boolean) || 'IMPO', quien = [...new Set(g.sueltas.map(s => s.remitente).filter(Boolean))].join(' · ');
     const dato = [d.pedido && 'pedido ' + d.pedido, d.do && 'DO ' + d.do, d.booking && 'booking ' + d.booking, d.rbhy, d.contenedor && 'contenedor ' + d.contenedor, d.empresa].filter(Boolean).join(' · ');
     g.sueltas.forEach(s => usadas.add(s.id));
-    add(null, {b: 'crear', k: 'sv|' + k, area: 'Operaciones', html: `<b>Crear viaje ${esc(op)} · ${esc(dato)}</b><br><span class="sub">Hay ${g.sueltas.length === 1 ? 'una acción' : g.sueltas.length + ' acciones'} de este pedido y el viaje no está en la base · ${esc(quien)}</span>${g.sueltas.map(lineaEspera).join('')}`,
-      acc: `<button type="button" class="link" onclick="abrirBarrido({dias: ${diasDeCorreo(s0)}, pedido: '${esc(d.pedido || d.do || '')}'})" title="Abre los correos de los últimos días y pone arriba el de este pedido: pulse Crear importación">＋ Crear viaje</button>`, roja: g.sueltas.some(s => pedidoRojo(s))}, 'Viajes por crear', s0);
+    // 3-dic (IMPO-032): esta línea la arma el tablero, no LogxIA. Decía «Crear viaje IMPO · DO IG048226» para una acción que pedía responder una
+    // pregunta de Reckitt sobre una devolución de septiembre (operación anterior al sistema), y se creó un viaje que no existía. Ahora dice que
+    // ninguna acción pide crearlo (LogxIA no lo pidió; a veces sí es un pedido nuevo que no registró: 13-nov, LX-0492), muestra la acción real
+    // y el botón dice que es para un pedido nuevo. Lo demás (grupo, botón, a dónde lleva) sigue igual.
+    const n = g.sueltas.length === 1 ? 'una acción' : g.sueltas.length + ' acciones';
+    add(null, {b: 'crear', k: 'sv|' + k, area: 'Operaciones', html: `<b>¿Crear viaje ${esc(op)}? · ${esc(dato)}</b><br><span class="sub">Ninguna acción pide crear este viaje: hay ${n} de un pedido que no está en la base · ${esc(quien)}. Si es un pedido nuevo, cree el viaje; si es una pregunta o un reclamo sobre una operación anterior, no cree nada y atienda ${g.sueltas.length === 1 ? 'la acción' : 'las acciones'}.</span>${g.sueltas.map(s => lineaAccion(s, 'acción pendiente')).join('')}`,
+      acc: `<button type="button" class="link" onclick="abrirBarrido({dias: ${diasDeCorreo(s0)}, pedido: '${esc(d.pedido || d.do || '')}'})" title="Solo si es un pedido nuevo: abre los correos de los últimos días con el de este pedido arriba; ahí se pulsa ${op === 'EXPO' ? 'Crear exportación' : 'Crear importación'}">＋ Crear viaje nuevo</button>`, roja: g.sueltas.some(s => pedidoRojo(s))}, 'Viajes por crear', s0);
   });
   // 22-nov (pedido 11682, dos contenedores; el usuario: "para que sea consensuado la creación de un segundo"): un pedido IMPO con varios contenedores es un
   // viaje por contenedor. Los PDF del correo (Documentos IMPO) dicen cuántos son; si falta el viaje de alguno, sale aquí, a la vista de todo el equipo,
