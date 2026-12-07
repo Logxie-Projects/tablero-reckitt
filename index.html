@@ -2468,6 +2468,7 @@ const REGLAS_VALIDAR = {
   'citaIngreso.despuesCierre': {clase: 'corregir', resolver: 'Pida una cita anterior al cierre documental o corrija la fecha'},
   'citaIngreso.sinConfirmar': {clase: 'paso', resolver: 'Confirme la cita con el puerto y marque el estado de la cita'},
   'tirillaEntrega.falta': {clase: 'falta', resolver: 'Suba la tirilla de entrega en puerto'},
+  'empresa.falta': {clase: 'falta', resolver: 'Elija la empresa: Reckitt Benckiser, Reckitt Health, Reckitt Hygiene o Mead Johnson'},
   'pedido.falta': {clase: 'falta', resolver: 'Ponga el número de pedido'},
   'contenedor.falta': {clase: 'falta', resolver: 'Ponga el número de contenedor'},
   'unidad.falta': {clase: 'falta', resolver: 'Ponga el tipo de contenedor (20 o 40)'},
@@ -2579,6 +2580,9 @@ function hallazgos(v){
     }
     return e;
   }
+  // 6-dic (IMPO-037, el primer viaje de Mead Johnson): la empresa vacía no salía en ninguna parte. Sin ella no se sabe a quién se le
+  // factura ni qué datos y correos le tocan al viaje (Mead Johnson tiene los suyos): se pide en todos los viajes abiertos
+  if (sit !== 'Cancelado' && !String(v.empresa || '').trim()) add('empresa.falta', 'Media', 'Empresa', 'Sin empresa', 'Error', 'Sin la empresa no se sabe a quién se le factura el viaje ni qué correos le corresponden');
   // STATUS válidos: Abierto, Cerrado, Cancelado. "Pendiente confirmación" o vacío vienen de la hoja original y esconden el viaje
   if (!['Abierto','Cerrado','Cancelado'].includes(sit)) add('status.invalido', 'Alta',C.status,`STATUS "${sit}": debe ser Abierto, Cerrado o Cancelado`, 'Error', 'Con otro STATUS el viaje no sale en la vista inicial ni en el total de abiertos');
   // sin fecha del viaje: si ya se entregó (o devolvió) la fecha existe y solo falta registrarla; si no, no se puede programar nada
@@ -8005,6 +8009,18 @@ const NOMBRES_CAMPO = {fechaCargue:'entrega en bodega', fechaLevante:'entrega de
 const ciudadDevolucionDe = d => d === 'CLO' ? 'Cali' : /^bogot/i.test(d || '') ? 'Bogotá' : '';
 const bodegaDeCorreo = lugar => lugar ? ((BODEGAS_CORREO.find(([re]) => re.test(lugar)) || [null, lugar])[1]) : '';
 const fmtCambio = (k, x) => /^fecha/.test(k) ? fd(x) : x;
+// 6-dic (IMPO-037, el primer viaje de Mead Johnson): la empresa del viaje que se crea desde el correo. En orden: lo que dice el correo
+// (RBHY de la exportación, asunto), la del viaje que ya existe del mismo pedido (otro contenedor) y, de último, la que nombran sus PDF
+// (Documentos.gs datosImpo_: solo si nombran una sola). Si nada la dice, la elige quien crea el viaje en la lista de la fila
+const viajeDelPedido = c => (c.viajeId && viajePorId(c.viajeId)) || ((c.pedido || c.do) && viajeDe({pedido: c.pedido, do: c.do}, viajes)) || null;
+const empresaDelCorreo = c => (c.tipo === 'Nueva exportación' && c.rbhy ? 'Reckitt Hygiene' : '') || c.empresa || (c.tipo !== 'Nueva exportación' && (viajeDelPedido(c) || {}).empresa) || (c.docs && c.docs.empresa) || '';
+const empresaParaCrear = c => empresaDelCorreo(c) || c.empresaElegida || '';
+const selectorEmpresa = (c, i) => `<br><span style="color:var(--bad);font-weight:600">Empresa: el correo no la dice</span><br><select data-emp="${i}" style="max-width:100%;margin-top:2px"><option value="">Elija la empresa…</option>${EMPRESAS.map(x => `<option${c.empresaElegida === x ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select>`;
+function pedirEmpresa(c){
+  const s = $(`#barridoLista [data-emp="${BARRIDO.indexOf(c)}"]`);
+  if (s) s.focus();
+  toast('Elija la empresa del viaje: el correo no la dice');
+}
 function pintarBarrido(){
   if (!BARRIDO.length) { $('#barridoLista').innerHTML = `<div class="sub" style="padding:20px;text-align:center">No hay correos del ciclo de operación en los últimos ${BARRIDO_DIAS} días.</div>`; return; }
   const btn = (txt, act, i, primario) => `<button class="btn${primario?' primary':''}" style="margin:4px 4px 0 0;padding:3px 10px" data-act="${act}" data-i="${i}">${txt}</button>`;
@@ -8031,6 +8047,8 @@ function pintarBarrido(){
       if (aviso) estado += `<br><span style="color:var(--warn);font-weight:600">⚠ Puede no ser una orden nueva: ${esc(aviso)}.</span><br><span class="sub">Lea el correo. Si es una pregunta o un reclamo sobre una operación anterior, no cree nada: responda el correo o cierre su acción en la Bandeja, si la hay.</span>`;
       botones = porContenedor ? '' : btn(c.tipo==='Nueva exportación' ? 'Crear exportación' : 'Crear importación', 'crear', i, !aviso);
     }
+    // con algo por crear y sin empresa conocida: la lista para elegirla, antes de los botones
+    if (!empresaDelCorreo(c) && (faltan.length || (!c.viajeId && c.tipo !== 'Programación' && c.tipo !== 'Comodato'))) estado += selectorEmpresa(c, i);
     if (faltan.length) { estado += `${estado ? '<br>' : ''}<span style="color:var(--bad);font-weight:600">Falta el viaje de ${faltan.length === 1 ? 'otro contenedor' : faltan.length + ' contenedores'} de este pedido</span>`; botones += faltan.filter(x => !(!c.viajeId && x === contenedorReal(c.contenedor))).map(btnC).join(''); }
     botones += btn('Ver correo', 'ver', i);
     const D = c.docs || {};
@@ -8062,9 +8080,11 @@ async function crearExpoDesdeCorreo(c){
   const usuario = $('#barridoUsuario').value.trim();
   if (!usuario) { $('#barridoUsuario').focus(); return toast('Escriba su nombre para crear la exportación'); }
   guardarUsuario(usuario);
+  const empresa = empresaParaCrear(c);
+  if (!empresa) return pedirEmpresa(c);
   const pais = c.pais ? c.pais.charAt(0) + c.pais.slice(1).toLowerCase() : '';
   const campos = {situacion:'Abierto', estado:'Sin asignar', booking:c.booking, pais, do:c.do,
-    rbhy: c.rbhy, empresa: c.rbhy ? 'Reckitt Hygiene' : c.empresa, solicitante: /jhonier/i.test(c.firma + c.remitente) ? 'Jhonier Gómez' : '',
+    rbhy: c.rbhy, empresa, solicitante: /jhonier/i.test(c.firma + c.remitente) ? 'Jhonier Gómez' : '',
     observacion: `Correo ${c.fecha.slice(0,10)}: nueva exportación ${[pais, c.rbhy, c.booking && 'BK '+c.booking].filter(Boolean).join(' · ')}`};
   try {
     const j = await api('nuevo', {operacion:'EXPO', campos, usuario: usuario + ' (desde correo)', uid: uidDeCorreo(c, '')});
@@ -8080,6 +8100,8 @@ async function crearDesdeCorreo(c, cont){
   if (!usuario) { $('#barridoUsuario').focus(); return toast('Escriba su nombre para crear el viaje'); }
   guardarUsuario(usuario);
   const hermano = cont && cont !== c.contenedor ? viajeDe({pedido: c.pedido, do: c.do}, viajes) : null;   // el viaje del otro contenedor del pedido: misma bodega y misma devolución
+  const empresa = empresaParaCrear(c);
+  if (!empresa) return pedirEmpresa(c);
   const bodega = bodegaDeCorreo(c.lugar) || (hermano && hermano.bodega) || '';
   // lo básico que el tablero necesita y el correo no trae, leído en sus PDF (Documentos.gs): puerto, unidad (LCL), contenedor y BL
   const D = c.docs || {}, lcl = /LCL/.test(D.unidad || '');
@@ -8089,7 +8111,7 @@ async function crearDesdeCorreo(c, cont){
   const campos = {situacion:'Abierto', estado:'Sin asignar', pedido:c.pedido, do:c.do, contenedor, puerto, bodega,
     unidad: D.unidad || '', booking: c.docTrans || D.bl || '',
     destino: /cortijo|agecolda/i.test(bodega) ? 'Yumbo' : '', fechaCargue: extra ? '' : c.fechaDescargue, ciudadDevolucion: ciudadDevolucionDe(c.devolucion) || (hermano && hermano.ciudadDevolucion) || '',
-    empresa:c.empresa, solicitante: c.solicitante || (/diana/i.test(c.firma) ? 'Diana Carolina Toro' : ''),
+    empresa, solicitante: c.solicitante || (/diana/i.test(c.firma) ? 'Diana Carolina Toro' : ''),
     fechaLevante: c.tipo==='Orden de retiro' ? c.fecha.slice(0,10) : '',
     // la base no tiene columnas de peso ni de fecha del levante: van en la observación, con la carga suelta
     observacion: `Correo ${c.tipo} ${c.fecha.slice(0,10)}: ${[extra && `otro contenedor del mismo pedido: ${cont}`, lcl && 'carga suelta (LCL)', D.bultos, D.peso, c.levante && 'levante '+fd(c.levante), c.lugar, c.fechaDescargue && fd(c.fechaDescargue), c.hora, c.terminal && 'terminal '+c.terminal, c.devolucion && 'devolución '+c.devolucion,
@@ -8115,6 +8137,8 @@ $('#barridoCerrar').onclick = () => $('#ovBarrido').classList.remove('open');
 $('#progCerrar').onclick = () => $('#ovProg').classList.remove('open');
 $('#ovProg').onclick = e => { if (e.target.id==='ovProg') $('#ovProg').classList.remove('open'); };
 $('#progAplicar').onclick = aplicarProgramacion;
+// la empresa elegida en la fila queda en el correo: no se pierde si la lista se vuelve a pintar
+$('#ovBarrido').onchange = e => { const s = e.target.closest('[data-emp]'); if (s && BARRIDO[+s.dataset.emp]) BARRIDO[+s.dataset.emp].empresaElegida = s.value; };
 $('#ovBarrido').onclick = e => {
   if (e.target.id==='ovBarrido') return $('#ovBarrido').classList.remove('open');
   const b = e.target.closest('[data-act]'); if (!b) return;
@@ -9189,7 +9213,7 @@ montarDevolucion();
 // Al recargar guarda la vista, el modo, los filtros y el punto de la página (sessionStorage rkt-estado) e inicio.js los devuelve:
 // se ve igual que antes. La dirección nueva (?v=<nueva>) evita la copia guardada del navegador y de GitHub Pages. La sesión
 // "Ingresar como" se conserva. En la copia local sin publicar (app/index.html) no hace nada.
-const VERSION_TABLERO = 'd6715efdd0';
+const VERSION_TABLERO = '5ef82ec711';
 const REVISAR_VERSION_MIN = 5;
 const ocupado = () => !!document.querySelector('.ov.open, #chat.open') || !!($('#mNCambios') && $('#mNCambios').textContent);
 // lo que se ve ahora (vista, modo, filtros, punto de la página), para dejarlo igual después de recargar (inicio.js restaurarEstado)
@@ -9216,8 +9240,9 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) revi
  * Capa: pantalla. Los 12 personajes los aprobó el usuario en el mockup del 21-nov; para diciembre eligió «el duende» (30-nov; la opción A,
  * Pulpo Aguinaldo, quedó fuera). El mes sale de la fecha de Colombia (dominio.js hoyISO). Cada mes trae su dibujo (48x48, el mismo molde
  * del pulpo de siempre) y su fondo, que usan AVATAR_LV (logxia-vivo.js: LogxIA en vivo, Indicadores y la vista del cliente) y el botón
- * «Pregúntale a LogxIA» (#btnChat). El fondo va en la variable --pulpo-fondo (estilos.css). Los correos a Reckitt NO cambian: siguen con
- * el pulpo clásico (Cliente.gs LOGXIA_PNG_B64). Se carga antes de logxia-vivo.js. */
+ * «Pregúntale a LogxIA» (#btnChat). El fondo va en la variable --pulpo-fondo (estilos.css). Los correos a Reckitt llevan el mismo pulpo del
+ * mes desde el 5-dic (Cliente.gs PULPOS_MES_PNG): si cambia un dibujo de aquí, correr herramientas/generar_pulpos_correo.py (la prueba
+ * pruebas_pulpo_correo.js lo recuerda). Se carga antes de logxia-vivo.js. */
 // [nombre, [color de arriba, color de abajo], dibujo]; posición 0 = enero
 const PULPOS_MES = [
   ["Pulpo Brindis", ["#4338ca","#1e1b4b"], "<svg viewBox=\"0 0 48 48\" aria-hidden=\"true\"><line x1=\"20\" y1=\"5\" x2=\"20\" y2=\"11\" stroke=\"#cbd5e1\" stroke-width=\"2\"/><circle cx=\"20\" cy=\"5\" r=\"3\" fill=\"#fbbf24\"/><g fill=\"none\" stroke=\"#eef2f7\" stroke-width=\"3.2\" stroke-linecap=\"round\"><path d=\"M13 30v7c0 4-3 5-5 4\"/><path d=\"M19 31v10c0 3-2 4-4 3\"/><path d=\"M24 31v13\"/><path d=\"M29 31v10c0 3 2 4 4 3\"/><path d=\"M35 30v7c0 4 3 5 5 4\"/></g><rect x=\"8\" y=\"10\" width=\"32\" height=\"22\" rx=\"11\" fill=\"#eef2f7\"/><rect x=\"12.5\" y=\"15\" width=\"23\" height=\"11\" rx=\"5.5\" fill=\"#1e293b\"/><circle cx=\"19\" cy=\"20.5\" r=\"3.2\" fill=\"#fcd34d\"/><circle cx=\"29\" cy=\"20.5\" r=\"3.2\" fill=\"#fcd34d\"/><circle cx=\"20\" cy=\"19.5\" r=\"1\" fill=\"#fff\"/><circle cx=\"30\" cy=\"19.5\" r=\"1\" fill=\"#fff\"/><rect x=\"25.4\" y=\"16.9\" width=\"7.2\" height=\"7.2\" fill=\"#1e293b\"/><path d=\"M25.6 22.1q3.4-5.4 6.8 0\" fill=\"none\" stroke=\"#fcd34d\" stroke-width=\"2\" stroke-linecap=\"round\"/><path d=\"M26 11.2L38 11.2 32 1.6z\" fill=\"#fbbf24\"/><path d=\"M28.2 8.6l7.2-.4M29.9 5.6l3.8-.2\" stroke=\"#4338ca\" stroke-width=\"1.4\"/><circle cx=\"32\" cy=\"1.8\" r=\"1.9\" fill=\"#fff\"/><circle cx=\"5\" cy=\"7\" r=\"1\" fill=\"#f9a8d4\"/><circle cx=\"43\" cy=\"17\" r=\"1\" fill=\"#67e8f9\"/><circle cx=\"4\" cy=\"22\" r=\"1\" fill=\"#fcd34d\"/><circle cx=\"45\" cy=\"27\" r=\"1\" fill=\"#fff\"/><circle cx=\"9\" cy=\"2\" r=\"0.8\" fill=\"#f9a8d4\"/><circle cx=\"40\" cy=\"5\" r=\"0.8\" fill=\"#67e8f9\"/><circle cx=\"3\" cy=\"34\" r=\"0.8\" fill=\"#fcd34d\"/><circle cx=\"46\" cy=\"38\" r=\"0.8\" fill=\"#fff\"/></svg>"],   // Enero
