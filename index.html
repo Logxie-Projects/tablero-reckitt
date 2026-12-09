@@ -4059,8 +4059,19 @@ function ahoraBogota(){
 // enlace de WhatsApp con el mensaje listo (sin número: WhatsApp pide elegir el chat o el grupo)
 const waLink = (tel, texto) => `https://wa.me/${String(tel || '').replace(/\D/g, '')}?text=${encodeURIComponent(texto || '')}`;
 /* ---------- datos: la base en Google Sheets, por la API de Apps Script ---------- */
-const pedirDatosServidor = clave => fetch(CFG.SHEETS_API_URL + '?formato=json&clave=' + encodeURIComponent(clave));
-async function cargar(){
+// fondo: la pide el tablero solo (revisarCambios, refrescarFondo); si el servidor ya la está armando para otro, devuelve la anterior (viejo)
+// gpsAparte=1: este tablero pide el GPS aparte (?que=gps), así que el servidor le puede dar la carga en caché hasta 30 min (a los anteriores, 5). No se llama «c»: Google responde 400 a «?c=2» antes de llegar al script
+const pedirDatosServidor = (clave, fondo) => fetch(CFG.SHEETS_API_URL + '?formato=json&gpsAparte=1' + (fondo ? '&fondo=1' : '') + '&clave=' + encodeURIComponent(clave));
+// 9-dic (revisión, semana 1): varias pantallas piden releer casi a la vez (guardar, crear, cerrar): una sola carga a la vez; quien llega
+// mientras hay una en curso espera esa y, si pidió después de que empezó, se hace UNA más al terminar (lo suyo puede no estar en la primera)
+let cargaEnCurso = null, cargaOtraVez = null;
+function cargar(fondo){
+  if (!cargaEnCurso) { cargaEnCurso = cargar1(fondo).finally(() => { cargaEnCurso = null; }); return cargaEnCurso; }
+  if (fondo) return cargaEnCurso;   // la revisión de fondo no necesita otra
+  if (!cargaOtraVez) cargaOtraVez = cargaEnCurso.catch(() => {}).then(() => { cargaOtraVez = null; return cargar(); });
+  return cargaOtraVez;
+}
+async function cargar1(fondo){
   // la clave llega en el enlace (?clave=...), está guardada en este celular (base.js claveGuardada) o se pide en pantalla
   const clave = new URLSearchParams(location.search).get('clave') || claveGuardada();
   if (!clave) { pedirClave(false); return false; }
@@ -4072,14 +4083,17 @@ async function cargar(){
     if (u) { try { aplicarDatos(u.j, clave, u.t); refrescarFondo(clave); return; } catch(e) { console.warn('Última carga guardada: ' + e); borrarUltimaCarga(); } }
   }
   try{
-    const r = await pedirDatosServidor(clave);
+    const r = await pedirDatosServidor(clave, fondo);
     const texto = await r.text(), j = JSON.parse(texto);
-    if (!j.ok && j.error !== 'clave') { toast('El servidor no pudo responder (' + (j.error || 'sin detalle') + '). Espere un momento y recargue.', 9000); return false; }   // 12-nov: un error del servidor ya no borra la clave guardada
-    if (!j.ok) { try { localStorage.removeItem('rkt-clave'); } catch(e) {} borrarUltimaCarga(); pedirClave(true); return false; }   // la clave cambió: se pide de nuevo
+    if (!j.ok && j.error !== 'clave') { cargar.fallo = 'servidor'; toast('El servidor no pudo responder (' + (j.error || 'sin detalle') + '). Espere un momento y recargue.', 9000); return false; }   // 12-nov: un error del servidor ya no borra la clave guardada
+    if (!j.ok) { cargar.fallo = 'clave'; try { localStorage.removeItem('rkt-clave'); } catch(e) {} borrarUltimaCarga(); pedirClave(true); return false; }   // la clave cambió: se pide de nuevo
+    // la nueva se está armando y llegó la anterior: con datos en pantalla no se aplica (podría ser más vieja); la próxima revisión trae la nueva
+    if (j.viejo && window.VERSION_DATOS) return false;
+    cargar.fallo = '';
     guardarUltimaCarga(clave, texto);
     aplicarDatos(j, clave);
     return;
-  }catch(e){ console.error(e); toast('No se pudo conectar con la hoja, intente recargar'); return false; }
+  }catch(e){ console.error(e); cargar.fallo = 'red'; toast('No se pudo conectar con la hoja, intente recargar'); return false; }
 }
 // lo último que cargó este equipo (texto de la respuesta), para abrir al instante la próxima vez
 const ULTIMA = 'rkt-ultima', ULTIMA_HORAS = 12;
@@ -4093,15 +4107,27 @@ function ultimaCarga(clave){
 }
 // los datos nuevos, por detrás de lo que ya se pintó: al llegar se aplican y se repinta (sin cerrar la ventana que esté abierta)
 async function refrescarFondo(clave){
+  // 9-dic (revisión, semana 1): primero la versión (pocos bytes). Si lo guardado en este equipo es de la misma versión de la base, ya está al día:
+  // no se baja la carga completa (1,5 MB); el GPS lo trae refrescarGps
+  try { if (window.VERSION_DATOS) { const v = await (await fetch(CFG.SHEETS_API_URL + '?formato=json&que=version&clave=' + encodeURIComponent(clave))).json();
+    if (v.ok && v.v && v.v === window.VERSION_DATOS) { $('#connDot').classList.add('live'); $('#connTxt').textContent = 'Hoja de Drive · al día';
+      if (!window.MODO_CLIENTE) setTimeout(autocerrarHechas, 0); return; } } } catch(e) { /* sin respuesta: se pide la carga como siempre */ }
   for (let i = 0; i < 3; i++) {
     try {
-      const r = await pedirDatosServidor(clave);
+      const r = await pedirDatosServidor(clave, true);
       const texto = await r.text(), j = JSON.parse(texto);
       if (!j.ok && j.error !== 'clave') throw new Error(j.error || 'sin respuesta');   // 12-nov: un error del servidor se reintenta; solo la clave equivocada la borra
       if (!j.ok) { try { localStorage.removeItem('rkt-clave'); } catch(e) {} borrarUltimaCarga(); pedirClave(true); return; }
+      if (j.viejo) return;   // la nueva se está armando: queda lo guardado («actualizando…») y revisarCambios la trae en 30 s
+      // 9-dic (revisión): con una ventana abierta no se cambian los datos debajo (la ventana se pintó con lo guardado y al guardar devolvería a la
+      // base los valores viejos, F1 de la revisión): se aplican al cerrarla, como en revisarCambios, que ve otra versión y vuelve a cargar
+      if (document.querySelector('.ov.open, #chat.open')) { $('#connTxt').textContent = 'Hay datos más nuevos · se cargan al cerrar esta ventana'; return; }
       guardarUltimaCarga(clave, texto);
       aplicarDatos(j, clave);
       if (typeof render === 'function') render();
+      // el enlace «Abrir viaje» de un correo con un viaje que lo guardado en este equipo no tenía (inicio.js): se abre ahora
+      if (window.VIAJE_PENDIENTE && viajePorId(window.VIAJE_PENDIENTE)) { const vid = window.VIAJE_PENDIENTE; window.VIAJE_PENDIENTE = '';
+        if (!window.MODO_CLIENTE && !document.querySelector('.ov.open')) abrir(vid); }
       return;
     } catch(e) { console.warn('Actualizar por detrás: ' + e); await new Promise(r => setTimeout(r, 4000 * (i + 1))); }
   }
@@ -4125,8 +4151,11 @@ function aplicarDatos(j, clave, guardadoEn){
     window.TURNOS_C = j.turnosConductores || [];   // conductores enturnados y disponibles (app Viajes ETP)
     window.CONDUCTORES = j.conductores || [];
     window.DOCS_IMPO = j.docsImpo || {};   // {DO o pedido: [contenedores]} leídos de los PDF del correo, solo el equipo: la Bandeja ofrece crear el viaje de cada contenedor que falta (bandeja.js)
-    window.GPS_PARADAS = j.gpsParadas || [];   // llegada y salida por parada según el GPS (Gps.gs, pestaña "GPS paradas"): para la tabla de tiempos de Indicadores; la Torre de Control no las pinta (decisión del usuario, 11-nov)
-    window.GPS = j.gps || [];   // GPS de Satrack por placa, solo el equipo (kpis-mapa.js)
+    // GPS de Satrack por placa y llegadas por parada (Gps.gs), solo el equipo (kpis-mapa.js, Indicadores). 9-dic: una carga que sale de la caché
+    // del servidor (hasta 30 min) o de lo guardado en este equipo trae el GPS de cuando se armó: no tapa uno más nuevo (refrescarGps) y se pide al momento
+    const gpsAlDia = !j.desdeCache && !guardadoEn;
+    if (gpsAlDia || !GPS_HORA || Date.now() - GPS_HORA > GPS_MIN * 60e3) { window.GPS = j.gps || []; window.GPS_PARADAS = j.gpsParadas || []; if (gpsAlDia) GPS_HORA = Date.now(); }
+    if (!gpsAlDia && j.interno) setTimeout(refrescarGps, 0);
     window.CALIF = j.calificaciones || null;
     window.REGISTRO = j.registro || null;   // vehículos y conductores con sus datos, solo el equipo (registro.js)   // calificación de conductores, solo el equipo (calificacion.js)
     window.SEG_INICIO = j.seguimiento || '';
@@ -4139,6 +4168,7 @@ function aplicarDatos(j, clave, guardadoEn){
     if (j.propuestas && typeof PROP !== 'undefined') PROP = j.propuestas;   // 9-nov: vienen en la misma carga (propuestas.js ya no las pide aparte)
     window.PROP_EN_CARGA = !!j.propuestas;
     window.VERSION_DATOS = j.version || '';   // con qué versión de la base se armó esta carga (revisarCambios)
+    window.DE_GUARDADO = !!guardadoEn;   // lo que está en pantalla es lo guardado en este equipo (inicio.js: un ?viaje= que no esté espera la carga)
     if (guardadoEn) {   // lo guardado: no cierra acciones solo (podría estar viejo) y avisa que se está actualizando
       const min = Math.max(1, Math.round((Date.now() - guardadoEn) / 6e4));
       $('#connDot').classList.remove('live'); $('#connTxt').textContent = `Lo último guardado (hace ${min < 90 ? min + ' min' : Math.round(min / 60) + ' h'}) · actualizando…`;
@@ -4149,15 +4179,23 @@ function aplicarDatos(j, clave, guardadoEn){
   }
 }
 
-// el tablero se actualiza solo cada REFRESCO_MIN minutos (acciones nuevas de LogxIA, lo que guardan otros): solo con la pestaña a la
-// vista y sin ninguna ventana abierta, para no perder lo que alguien está escribiendo
-const REFRESCO_MIN = 5;
-setInterval(async () => {
-  if (document.hidden || document.querySelector('.ov.open, #chat.open')) return;
-  if (await cargar() === false) return;
-  if (!window.MODO_CLIENTE && !window.PROP_EN_CARGA) await cargarPropuestas(1);   // propuestas.js (si la carga no las trajo)
-  render();
-}, REFRESCO_MIN * 60e3);
+// 9-dic (revisión, semana 1): antes, además de revisarCambios, el tablero se recargaba ENTERO cada 5 min aunque nada hubiera cambiado
+// (1,5 MB y 12-18 s en el servidor, por cada pestaña abierta). Ya no: lo de otros y lo de LogxIA llega por revisarCambios (la versión de la
+// base cambia con cada escritura, también la de la tarea de cada hora) y el GPS, que cambia sin que nadie escriba, se pide aparte cada
+// GPS_MIN minutos (?que=gps, pocos KB). Cada REPINTAR_MIN se repinta, porque los plazos y semáforos dependen de la hora.
+const GPS_MIN = 10, REPINTAR_MIN = 5;
+let GPS_HORA = 0, gpsPidiendo = false;   // cuándo llegó el GPS que está en pantalla (0 = el de una carga en caché o guardada)
+async function refrescarGps(){
+  if (document.hidden || window.MODO_CLIENTE || !claveActual() || gpsPidiendo || Date.now() - GPS_HORA < 60e3) return;
+  gpsPidiendo = true;
+  try { const j = await (await fetch(CFG.SHEETS_API_URL + '?formato=json&que=gps&clave=' + encodeURIComponent(claveActual()))).json();
+    if (!j.ok) return;   // servidor sin esta consulta (versión anterior) o clave: sigue el GPS de la carga
+    window.GPS = j.gps || []; window.GPS_PARADAS = j.gpsParadas || []; GPS_HORA = Date.now();
+    if (!document.querySelector('.ov.open, #chat.open')) render();
+  } catch(e) { /* sin red: la próxima */ } finally { gpsPidiendo = false; }
+}
+setInterval(refrescarGps, GPS_MIN * 60e3);
+setInterval(() => { if (!document.hidden && !document.querySelector('.ov.open, #chat.open') && typeof render === 'function') render(); }, REPINTAR_MIN * 60e3);
 
 // 9-nov ("necesitamos que otros vean los cambios rápidamente"): cada REVISAR_SEG segundos el tablero pregunta al servidor si la base
 // cambió (?que=version, una respuesta de pocos bytes); solo si cambió vuelve a cargar y repinta. Con una ventana abierta espera a que
@@ -4165,17 +4203,22 @@ setInterval(async () => {
 const REVISAR_SEG = 30;
 let revisandoCambios = false;
 async function revisarCambios(){
-  if (document.hidden || !window.VERSION_DATOS || revisandoCambios || !claveActual()) return;
+  if (document.hidden || revisandoCambios || !claveActual()) return;
+  // 9-dic: sin datos en pantalla porque la primera carga falló (sin red, error del servidor): se vuelve a intentar sola (antes lo hacía la recarga de 5 min)
+  if (!window.VERSION_DATOS) { if (cargar.fallo !== 'red' && cargar.fallo !== 'servidor') return;
+    revisandoCambios = true; try { if (await cargar() !== false && window.VERSION_DATOS) arrancarTablero(); } catch(e) {} finally { revisandoCambios = false; } return; }   // inicio.js: el arranque completo, una vez
   revisandoCambios = true;
   try {
     const j = await (await fetch(CFG.SHEETS_API_URL + '?formato=json&que=version&clave=' + encodeURIComponent(claveActual()))).json();
     if (!j.ok || !j.v || j.v === window.VERSION_DATOS) return;
     if (document.querySelector('.ov.open, #chat.open')) { $('#connTxt').textContent = 'Hay cambios nuevos · se cargan al cerrar esta ventana'; return; }
-    if (await cargar() !== false) render();
+    if (await cargar(true) === false) return;
+    if (!window.MODO_CLIENTE && !window.PROP_EN_CARGA && typeof cargarPropuestas === 'function') await cargarPropuestas(1);   // propuestas.js (si la carga no las trajo)
+    render();
   } catch(e) { /* sin red: se intenta en la próxima */ } finally { revisandoCambios = false; }
 }
 setInterval(revisarCambios, REVISAR_SEG * 1000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) revisarCambios(); });   // al volver a la pestaña, de una vez
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { revisarCambios(); refrescarGps(); } });   // al volver a la pestaña, de una vez
 
 // todo, también el estado (Asignado, En tránsito…), se escribe en la pestaña Seguimiento EXPO / IMPO de la base
 // opciones.confirma = false: las fechas son planes (citas que trae un correo, lo que propone el chat): no confirman ningún paso
@@ -6147,12 +6190,14 @@ const novedadesPropias = v => (window.NOVEDADES || []).filter(n => String(n.viaj
 const ultimaNovedadEscrita = v => novedadesPropias(v).filter(notaDelViaje).find(n => !delSistema(n));
 // la nota o el último paso confirmado si es más nuevo (dominio comentarioViaje; la misma regla del correo al cliente)
 const ultimaNovedad = v => comentarioViaje(v, ultimaNovedadEscrita(v), window.NOVEDADES);
-// cualquier fecha (ISO con zona del Historial o local de las novedades) como "AAAA-MM-DDTHH:mm" de Bogotá, para ordenar y mostrar
+// cualquier fecha (ISO con zona del Historial o local de las novedades) como "AAAA-MM-DDTHH:mm" de Bogotá, para ordenar y mostrar.
+// 9-dic (revisión, semana 1): el formateador se crea una vez; crearlo en cada llamada costaba en cada repintado (miles de fechas)
+let FMT_BOGOTA = null;
 function fechaLocal(f){
   const s = String(f || ''); if (!s) return '';
   if (!/(Z|[+-]\d\d:?\d\d)$/.test(s)) return s.replace(' ', 'T').slice(0, 16);
-  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {timeZone: 'America/Bogota', hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'})
-    .formatToParts(new Date(s)).map(x => [x.type, x.value]));
+  FMT_BOGOTA = FMT_BOGOTA || new Intl.DateTimeFormat('en-CA', {timeZone: 'America/Bogota', hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'});
+  const p = Object.fromEntries(FMT_BOGOTA.formatToParts(new Date(s)).map(x => [x.type, x.value]));
   return `${p.year}-${p.month}-${p.day}T${p.hour === '24' ? '00' : p.hour}:${p.minute}`;
 }
 // "hace 15 min", "hace 3 h", "ayer 15:20", "lun 3 nov 10:42"
@@ -6462,9 +6507,10 @@ async function enviarCambio(v, movidas, d, usuario){
 // Capa: pantalla. Abre un viaje, muestra el plan y el detalle, edita los campos de Seguimiento EXPO / IMPO (CAMPOS_VIAJE,
 // CAMPOS_ETAPA = columnas de Base.gs SEGUIMIENTO) y guarda (datos.js guardarCambio). Antes de guardar placa o conductor exige el
 // registro completo (registro.js registroCompleto); la calificación del conductor va en la misma ventana (calificacion.js).
+let ventanaN = 0;   // cuántas veces se abrió la ventana: un guardado que termina tarde solo cierra la ventana en la que se pidió
 function abrir(id){
   const v = viajePorId(id); if (!v) { toast('No se encontró el viaje ' + id); return; }
-  editId = id; estadoSel = MARCAS.some(m=>m.k===v.estadoHoja) ? v.estadoHoja : '';
+  editId = id; ventanaN++; $('#mForm').inert = false; estadoSel = MARCAS.some(m=>m.k===v.estadoHoja) ? v.estadoHoja : '';
   $('#mCausa').classList.add('hidden'); $('#mCausaCaja').innerHTML = '';   // causa del cambio de fecha con su respaldo (causa.js)
   pintarGpsViaje(v);
   pintarCargaViaje(v);   // controles.js: carga confirmada con su documento (solo EXPO y solo el equipo)
@@ -6698,8 +6744,25 @@ $('#mSave').onclick = () => {
   if (!registroCompleto(cambios.placa, cambios.conductor, () => $('#mSave').click())) return;
   guardarUsuario(usuario);
   const idGuardado = editId, cambiosGuardados = {...cambios};
-  if (Object.keys(cambios).length) guardarCambio(editId, cambios, usuario, {revisado: true}).then(ok => { if (ok !== false && causaSel && causaSel.texto) enviarCambio(v, mov, causaSel, usuario); if (ok !== false) anotarCargaTrasGuardar(idGuardado, cambiosGuardados, usuario); });
-  cerrar();
+  if (!Object.keys(cambios).length) return cerrar();
+  // 9-dic (revisión, semana 1): la ventana se cierra cuando la base respondió que lo guardó. Antes se cerraba de una vez: si la base lo
+  // rechazaba (ocupado, vehículo archivado, sin red) lo escrito se perdía y había que volver a abrir y escribir todo. Ahora queda abierta con lo escrito
+  // mientras guarda, el formulario no se puede editar (inert): lo que se escribiera en esos segundos se perdería al cerrar
+  // foto de la ventana al pulsar Guardar: si al terminar es otra, alguien siguió editando (formulario, Etapa, siguiente paso o causa)
+  const fotoVentana = () => JSON.stringify([...document.querySelectorAll('#mForm [data-k], #mCausaCaja input, #mCausaCaja select, #mCausaCaja textarea')].map(el => el.type === 'checkbox' || el.type === 'radio' ? el.checked : el.value)) + '|' + (estadoSel || '');
+  const btn = $('#mSave'), antes = btn.innerHTML, form = $('#mForm'), n = ventanaN, foto = fotoVentana();
+  btn.disabled = true; btn.textContent = 'Guardando…'; form.inert = true;
+  const listo = () => { btn.disabled = false; btn.innerHTML = antes; if (ventanaN === n) form.inert = false; };
+  guardarCambio(editId, cambios, usuario, {revisado: true}).then(ok => {
+    listo();
+    if (ok === false) return;   // guardarCambio ya dijo por qué; lo escrito sigue en la ventana para corregir o reintentar
+    if (causaSel && causaSel.texto) enviarCambio(v, mov, causaSel, usuario);
+    anotarCargaTrasGuardar(idGuardado, cambiosGuardados, usuario);
+    if (ventanaN !== n || editId !== idGuardado) return;   // otra ventana (se cerró y se abrió otra mientras guardaba)
+    // lo que se tocó mientras guardaba fuera del formulario (Etapa, siguiente paso, causa): no se pierde; la ventana queda abierta
+    if (fotoVentana() !== foto) { marcarCambios(); toast('Guardado. Quedan cambios hechos mientras se guardaba: revise y pulse Guardar otra vez', 8000); return; }
+    cerrar();
+  }, e => { listo(); toast('No se guardó: ' + (e && e.message || e)); });
 };
 $('#mForm').addEventListener('change', e => { if (e.target.closest('#mExtras')) { syncExtras(); marcarCambios(); } });
 $('#mForm').addEventListener('input', e => { if (e.target.closest('#mExtras')) syncExtras();
@@ -9351,7 +9414,7 @@ montarDevolucion();
 // Al recargar guarda la vista, el modo, los filtros y el punto de la página (sessionStorage rkt-estado) e inicio.js los devuelve:
 // se ve igual que antes. La dirección nueva (?v=<nueva>) evita la copia guardada del navegador y de GitHub Pages. La sesión
 // "Ingresar como" se conserva. En la copia local sin publicar (app/index.html) no hace nada.
-const VERSION_TABLERO = 'd410840602';
+const VERSION_TABLERO = 'b2964dce54';
 const REVISAR_VERSION_MIN = 5;
 const ocupado = () => !!document.querySelector('.ov.open, #chat.open') || !!($('#mNCambios') && $('#mNCambios').textContent);
 // lo que se ve ahora (vista, modo, filtros, punto de la página), para dejarlo igual después de recargar (inicio.js restaurarEstado)
@@ -12262,7 +12325,12 @@ function pedirClave(errada){
     <div class="mfoot"><button class="btn primary" style="width:100%">Entrar</button></div></form></div>`);
 }
 // la página publicada para el cliente (Reckitt) es de solo lectura
-cargar().then(ok => { if (ok === false) return; if (window.MODO_CLIENTE) document.body.classList.add('cliente'); render();
+// 9-dic: el arranque va en una función: si la primera carga falla, revisarCambios (datos.js) la reintenta y al lograrlo hace el arranque completo
+cargar().then(ok => { if (ok !== false) arrancarTablero(); });
+function arrancarTablero(){
+  if (arrancarTablero.hecho) return render();
+  arrancarTablero.hecho = true;
+  if (window.MODO_CLIENTE) document.body.classList.add('cliente'); render();
   // datos de LogxIA por aprobar (propuestas.js): número del botón "Llenar datos desde correos" y botones "Aplicar" de las acciones
   if (!window.MODO_CLIENTE && claveActual() && !window.PROP_EN_CARGA) cargarPropuestas().then(ok => { if (ok) render(); });   // 9-nov: ya vienen en la carga (datos.js)
   // enlace "Abrir viaje" de un correo (?viaje=FILA-9): el equipo ve la ventana del viaje; el cliente (solo lectura) ve la lista
@@ -12271,6 +12339,8 @@ cargar().then(ok => { if (ok === false) return; if (window.MODO_CLIENTE) documen
   if (vv && !window.MODO_CLIENTE) abrir(vid);
   else if (vv) { const [, clave] = clavesBusqueda(vv).find(([k]) => k !== 'Placa') || ['', vv.placa || ''];
     document.querySelector('#nav [data-v="viajes"]')?.click(); $('#q').value = clave; renderTabla(); }
+  // 9-dic (revisión): abierto con lo guardado en este equipo, un viaje más nuevo que esa copia no está todavía: se abre al llegar la carga (datos.js refrescarFondo)
+  if (vid && !vv && window.DE_GUARDADO) window.VIAJE_PENDIENTE = vid;
   if (vid) { const u = new URL(location.href); u.searchParams.delete('viaje'); history.replaceState(null, '', u); }
   // enlace de un correo por área (ej. el de Facturación): ?vista=acciones&area=Facturación&usuario=Pedro González
   // el ?usuario= del enlace solo sugiere el nombre en "Ingresar como": ya no queda guardado en el navegador (base.js elegirUsuario)
@@ -12287,7 +12357,7 @@ cargar().then(ok => { if (ok === false) return; if (window.MODO_CLIENTE) documen
   // 9-nov ("cuando se refresca cae en la pestaña Errores"): el enlace del correo (?vista=errores, ?area=, ?usuario=) vale una sola vez;
   // se quita de la dirección, como ?viaje= y ?clave=, para que recargar o la actualización automática no vuelvan siempre a esa vista
   if (qp.has('vista') || qp.has('area') || qp.has('usuario')) { const u = new URL(location.href); ['vista', 'area', 'usuario'].forEach(k => u.searchParams.delete(k)); history.replaceState(null, '', u); }
-});
+}
 // después de una actualización del tablero (version.js guardarEstado): la misma vista, modo, filtros y punto de la página.
 // Solo si se guardó hace menos de 30 min (un reinicio de verdad, otro día, arranca en Mi turno)
 function restaurarEstado(){
