@@ -170,8 +170,6 @@ async function vaciarCola() {
     while (cola.length) {
       const item = cola[0];
       const d = await postear(item);
-      // 9-dic (revisión, semana 1): «sistema ocupado» = no se guardó nada; antes el paso salía de la cola y se perdía. Ahora se queda y se reintenta
-      if (!d.ok && (d.ocupado || /ocupado/i.test(d.error || ''))) { toast('⏳ Sistema ocupado · tu envío sigue en cola y se reintenta solo'); throw new Error('ocupado'); }
       cola.shift(); guardarCola();
       if (!d.ok) toast(d.error || 'No se pudo guardar', true);
       else if (item.action === 'novedad') toast('✓ Operaciones recibió tu novedad');
