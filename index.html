@@ -4445,8 +4445,24 @@ $('#btnCopiarRep').onclick = async () => {
 
 /* ---------- acciones LogxIA: área de Entrapetrol, "No es para ETP", "hacer aquí", cierre automático y la Bitácora (consulta) ---------- */
 const PRI = {Alta:'var(--bad)', Media:'var(--warn)', Baja:'var(--s-sin)'};
+// 9-dic (revisión, «pasar de Nacional a Importaciones o Exportaciones tarda mucho»): cruzar un viaje con TODA la bitácora (1.139 líneas) se
+// repetía en cada repintado (cambiar de pestaña, filtrar, el reloj de cada minuto) y por cada tarjeta o fila: la Bandeja y Próximos llegaban a
+// 1–2,7 s con el navegador congelado. Qué líneas son de un viaje solo cambia con otra bitácora (datos.js la reemplaza entera al llegar la carga;
+// nadie cambia en su lugar los datos con los que se compara) o si cambian los números del viaje que usa coincide (dominio.js): se recuerda con
+// esa llave. El resultado es el mismo de antes; se devuelve una copia para que quien ordene no toque lo recordado. (Lo que sí cambia en su lugar,
+// estadoAccion al cerrar, no decide qué líneas son del viaje: se lee de la línea misma.)
+const MEMORIA_BITACORA = {bitacora: null, n: -1, listas: new Map()};
+const llaveViajeBitacora = v => [v.id, v.contenedor, v.rbhy, v.obd, v.do, v.booking, v.pedido, v.placa].map(x => String(x == null ? '' : x)).join('\u0001');
+const conBitacora = (tipo, v, calcular) => {
+  const B = window.BITACORA || [], M = MEMORIA_BITACORA;
+  if (M.bitacora !== B || M.n !== B.length) { M.bitacora = B; M.n = B.length; M.listas.clear(); }
+  const k = tipo + '\u0002' + llaveViajeBitacora(v); let r = M.listas.get(k);
+  if (!r) { r = calcular(v); M.listas.set(k, r); }
+  return r.slice();
+};
 // mismo criterio que el backend (coincide, en el dominio): id del viaje, dato fuerte y, solo si la acción no trae ninguno, la placa
-const accionesDe = v => situacion(v)==='Cerrado' ? [] : (window.BITACORA||[]).filter(b => coincide(v, b))
+const accionesDeSinMemoria = v => (window.BITACORA||[]).filter(b => coincide(v, b));
+const accionesDe = v => situacion(v)==='Cerrado' ? [] : conBitacora('acciones', v, accionesDeSinMemoria)
   .sort((a,b)=> (a.estadoAccion==='Hecha') - (b.estadoAccion==='Hecha') || ['Alta','Media','Baja'].indexOf(a.prioridad) - ['Alta','Media','Baja'].indexOf(b.prioridad));
 const accionPendiente = v => accionesDe(v).find(b=>b.estadoAccion!=='Hecha');
 const celdaAccion = v => { const a = accionPendiente(v); const n = accionesDe(v).filter(b=>b.estadoAccion!=='Hecha').length;
@@ -6358,19 +6374,10 @@ async function agregarNovedad(id){
 const correosDeSinMemoria = v => (window.BITACORA||[]).filter(b => coincide(v, b) || (compacto(v.booking).length >= 6 && compacto(b.booking).includes(compacto(v.booking))) ||
   (v.pedido && String(b.asunto||'').includes(String(v.pedido).split('-')[0])));
 // 9-dic (revisión, «pasar de Nacional a Importaciones o Exportaciones tarda mucho»): cada tarjeta de la Bandeja busca su «📧 Ver correo»
-// recorriendo toda la bitácora (1.139 líneas × ~100 tarjetas = 117 mil comparaciones, ~2,7 s con el navegador congelado) y lo repetía en cada
-// repintado: cambiar de pestaña, filtrar, el reloj de cada minuto. El resultado solo cambia con otra bitácora (datos.js la reemplaza entera al
-// llegar la carga; nadie la cambia en su lugar) o si cambian los números del viaje con los que se compara (coincide, dominio.js): se recuerda
-// con esa llave. El resultado es el mismo de antes; se devuelve una copia para que quien ordene no toque lo recordado.
-const CORREOS_DE = {bitacora: null, n: -1, memoria: new Map()};
-const llaveCorreosDe = v => [v.id, v.contenedor, v.rbhy, v.obd, v.do, v.booking, v.pedido, v.placa].map(x => String(x == null ? '' : x)).join('\u0001');
-const correosDe = v => {
-  const B = window.BITACORA || [];
-  if (CORREOS_DE.bitacora !== B || CORREOS_DE.n !== B.length) { CORREOS_DE.bitacora = B; CORREOS_DE.n = B.length; CORREOS_DE.memoria.clear(); }
-  const k = llaveCorreosDe(v); let r = CORREOS_DE.memoria.get(k);
-  if (!r) { r = correosDeSinMemoria(v); CORREOS_DE.memoria.set(k, r); }
-  return r.slice();
-};
+// recorriendo toda la bitácora (1.139 líneas × ~100 tarjetas = 117 mil comparaciones, ~2,7 s con el navegador congelado) en cada repintado.
+// Se recuerda como accionesDe (conBitacora, acciones.js): el mismo resultado hasta que llega otra bitácora o cambian los números del viaje.
+// (asunto y booking de cada línea, que usa además de coincide, tampoco cambian en su lugar.)
+const correosDe = v => conBitacora('correos', v, correosDeSinMemoria);
 
 function eventosDe(v){
   const E = [], hijos = hijosDe(v), ids = [v.id, ...hijos.map(x => x.id)];
@@ -9428,7 +9435,7 @@ montarDevolucion();
 // Al recargar guarda la vista, el modo, los filtros y el punto de la página (sessionStorage rkt-estado) e inicio.js los devuelve:
 // se ve igual que antes. La dirección nueva (?v=<nueva>) evita la copia guardada del navegador y de GitHub Pages. La sesión
 // "Ingresar como" se conserva. En la copia local sin publicar (app/index.html) no hace nada.
-const VERSION_TABLERO = 'ea5f833369';
+const VERSION_TABLERO = '75a908ae47';
 const REVISAR_VERSION_MIN = 5;
 const ocupado = () => !!document.querySelector('.ov.open, #chat.open') || !!($('#mNCambios') && $('#mNCambios').textContent);
 // lo que se ve ahora (vista, modo, filtros, punto de la página), para dejarlo igual después de recargar (inicio.js restaurarEstado)
