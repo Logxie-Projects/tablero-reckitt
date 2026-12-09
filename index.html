@@ -1895,6 +1895,18 @@ function confirmacion(v, campo){
 }
 // fecha del paso si ya se hizo (fecha de hoy o pasada y confirmada); '' si no
 const cumplido = (v, campo) => { const f = fechaPaso(v, campo); return f && f <= HOY && confirmacion(v, campo) ? f : ''; };
+/* 9-dic-2026 (EXPO-041: el cuadro de programación cambió el retiro y el llenado que el equipo ya había confirmado). Un plan (el cuadro de
+ * Reckitt, la cita de un correo) no cambia un paso que ya se hizo. «Hecho» = fecha de hoy o pasada y confirmada por alguien (equipo,
+ * correo, conductor, tirilla); no cuenta el «histórico» de un viaje cerrado ni lo «anterior» al 5-nov, que son confirmaciones supuestas.
+ * Un paso posterior hecho da por hechos los anteriores (si zarpó, se llenó). */
+// La fecha de HOY escrita a mano hoy (fuente «fecha», Base.gs la confirma sola) puede ser la cita y no el hecho: cuenta desde mañana o si
+// ya hay un paso posterior hecho (la misma regla del correo al cliente, CorreoCliente.gs firme). La entrega de documentos no es cita.
+const pasoHecho = (v, campo) => { if (!cumplido(v, campo)) return false; const c = confirmacion(v, campo);
+  if (!c || ['historico', 'anterior'].includes(c.fuente)) return false;
+  return !(c.fuente === 'fecha' && c.fecha === HOY && String(c.cuando || '').slice(0, 10) <= c.fecha && campo !== 'fechaLevante' && !(campo === 'fechaDevolucion' && v.tirillaDevolucion)); };
+const hechoDesde = (v, campo) => { const P = pasosDe(v).map(p => p[0]), i = P.indexOf(campo); return i >= 0 && P.slice(i).some(k => pasoHecho(v, k)); };
+// los campos de «cambios» que moverían la fecha de un paso ya hecho: un plan no los escribe
+const pisaPasoHecho = (v, cambios) => Object.keys(cambios || {}).filter(k => hechoDesde(v, k) && String(cambios[k] || '').slice(0, 10) !== fechaPaso(v, k));
 /* ---------- el último hecho del viaje y el comentario que se muestra (7-nov) ----------
  * "Ya llegó y como cerraron el viaje no iban a hacer doble trabajo cambiando el último comentario": si el último paso CONFIRMADO
  * (Vacío devuelto, Entregado en puerto…) es más nuevo que la última nota del equipo o del conductor, ese paso es el comentario.
@@ -4199,7 +4211,8 @@ async function guardarCambio(id, cambios, usuario, opciones = {}){
     render();
     try{
       const j = await api('update', {id, cambios:enBase, usuario, telefono: telefonoPara(id), ...(opciones.confirma === false ? {fuente: 'plan'} : {})});
-      toast(j.ok ? (j.cambios ? `Guardado en la base: ${j.cambios} dato${j.cambios===1?'':'s'}` : 'Sin cambios en la base') : 'No se guardó: ' + (j.error||'error'));
+      // 9-dic (un vehículo archivado: «no deja asignar» sin razón visible): el rechazo de la base se lee con calma, 10 s
+      toast(j.ok ? (j.cambios ? `Guardado en la base: ${j.cambios} dato${j.cambios===1?'':'s'}` : 'Sin cambios en la base') : 'No se guardó: ' + (j.error||'error'), j.ok ? 0 : 10000);
       // F2: aviso del hito (avisos.js); asignación única: enlace del conductor (asignacion.js)
       if (!j.ok) { Object.assign(v, previo); v.confirmados = confAntes; etapasViajes(); }
       else if (j.confirmados !== undefined) { v.confirmados = j.confirmados; etapasViajes(); }
@@ -6676,6 +6689,12 @@ $('#mSave').onclick = () => {
   // 14-nov (anticipación de errores, puerta B): contenedor o sello nuevos piden el documento que los respalda (controles.js); al resolverlo se vuelve a guardar
   if (pedirRespaldo(v, cambios, usuario, () => $('#mSave').click())) return;
   // placa o conductor nuevos: solo con sus datos completos en el registro (registro.js); al completarlos se vuelve a guardar
+  // 9-dic: vehículo o conductor archivados (o bloqueados) en el registro: la base no los acepta; se dice aquí, con la ventana abierta.
+  // Los viajes de prueba no exigen el registro (igual que la base). Si lo acaban de restaurar en Despacho, el registro de esta
+  // pantalla puede estar viejo (no se recarga con una ventana abierta): Aceptar lo intenta igual y la base decide
+  const noVa = !esPrueba(v) && vcNoAsignable(cambios.placa, cambios.conductor);
+  if (noVa && !confirm(`Según el registro, ${noVa.msg}.\n\n¿Ya lo restauró en Despacho hace un momento?\nAceptar = intentar guardar igual (la base revisa).\nCancelar = volver y elegir otro.`)) {
+    $(`#mForm [data-k=${noVa.campo}]`)?.focus(); return; }
   if (!registroCompleto(cambios.placa, cambios.conductor, () => $('#mSave').click())) return;
   guardarUsuario(usuario);
   const idGuardado = editId, cambiosGuardados = {...cambios};
@@ -6980,6 +6999,18 @@ const placasDe = c => c ? aliasDe(c.placas).map(placaNorm).filter(Boolean) : [];
 const conductoresDePlaca = p => { p = placaNorm(p); if (!p) return [];
   const veh = vehiculoReg(p), porVeh = veh ? aliasDe(veh.conductores).map(n => conductorReg(n)).filter(Boolean) : [];
   return [...new Set([...condsActivos().filter(c => placasDe(c).includes(p)), ...porVeh])].filter(c => !archivadoReg(c)); };
+// 9-dic (EXPO-060: «no deja asignar» un vehículo archivado; la base lo rechaza en Registro.gs faltaRegistro_): por qué un vehículo del
+// registro no se puede asignar, o null. Se restaura en Despacho → 🚚 Vehículos y propietarios
+const vehNoAsignable = v => !v ? null : bloqueadoReg(v) ? {ic: '⛔', txt: 'bloqueado', titulo: 'Vehículo bloqueado en el registro: no se puede asignar'}
+  : archivadoReg(v) ? {ic: '🗄', txt: 'archivado', titulo: `Vehículo archivado en el registro${(m => m ? ' (' + m + ')' : '')(String(v.estado).replace(/^archivad[oa]\s*·?\s*/i, '').trim())}. Para asignarlo, restáurelo en Despacho → 🚚 Vehículos y propietarios`} : null;
+/** Placa o conductor del viaje que la base no aceptará (archivado o bloqueado en el registro): {campo, msg} o null. */
+function vcNoAsignable(placa, conductor){
+  const v = textoReal(placa) && vehiculoReg(placa), nv = vehNoAsignable(v);
+  if (nv) return {campo: 'placa', msg: `el vehículo ${placaNorm(placa)} está ${nv.txt} en el registro. ${archivadoReg(v) ? 'Para asignarlo, restáurelo en Despacho → 🚚 Vehículos y propietarios' : 'No se puede asignar'}`};
+  const c = textoReal(conductor) && conductorReg(conductor);
+  if (c && (bloqueadoReg(c) || archivadoReg(c))) return {campo: 'conductor', msg: `el conductor ${c.nombre} está ${bloqueadoReg(c) ? 'bloqueado' : 'archivado'} en el registro${archivadoReg(c) ? '. Para asignarlo, restáurelo en Despacho → 👤 Conductores' : ''}`};
+  return null;
+}
 const campoVC = k => $(`#mForm [data-k=${k}]`);
 function ponerVC(k, x){ const i = campoVC(k); if (!i || i.value === x) return; i.value = x; i.dispatchEvent(new Event('input', {bubbles: true})); }
 function abrirVC(quien){
@@ -7010,8 +7041,10 @@ function pintarVC(){
     || (qp.length >= 3 && placasDe(c).some(p => p.includes(qp)));
   const manejaPv = c => !!pv && placasDe(c).includes(pv);
   const C = condsActivos().filter(pasa).sort((a, b) => (b === actual) - (a === actual) || manejaPv(b) - manejaPv(a) || a.nombre.localeCompare(b.nombre));
-  const chip = (c, p) => { const v = vehiculoReg(p), bloq = v && bloqueadoReg(v);
-    return `<button type="button" class="vc-chip${p === pv ? ' on' : ''}" data-vc="${esc(c ? c.nombre : '')}|${esc(p)}" ${bloq ? 'disabled title="Vehículo bloqueado"' : ''} title="${esc(v ? 'Propietario: ' + (v.propietario || '—') + (celularCO(v.celularPropietario) ? ' · ' + celularCO(v.celularPropietario) : '') : 'Vehículo sin datos en el registro')}">🚚 ${esc(p)}</button>`; };
+  // 9-dic: archivado (o bloqueado) = en gris y sin poder tocarlo, con el porqué; antes el archivado se dejaba elegir y la base lo rechazaba
+  const chip = (c, p) => { const v = vehiculoReg(p), no = vehNoAsignable(v);
+    return `<button type="button" class="vc-chip${p === pv ? ' on' : ''}" data-vc="${esc(c ? c.nombre : '')}|${esc(p)}" ${no ? 'disabled' : ''} title="${esc(no ? no.titulo
+      : v ? 'Propietario: ' + (v.propietario || '—') + (celularCO(v.celularPropietario) ? ' · ' + celularCO(v.celularPropietario) : '') : 'Vehículo sin datos en el registro')}">${no ? no.ic : '🚚'} ${esc(p)}${no ? ' · ' + no.txt : ''}</button>`; };
   const filaC = c => { const bloq = bloqueadoReg(c), falta = faltaConductorReg(c);
     return `<div class="cond-op${c === actual ? ' on' : ''}${bloq ? ' bloq' : ''}"><button type="button" class="vc-main" data-vc="${esc(c.nombre)}|" ${bloq ? 'disabled title="Bloqueado en el registro: no se puede asignar"' : ''}>
       <span><b>${esc(c.nombre)}</b> ${typeof estrellasDe === 'function' ? estrellasDe(c.nombre) : ''}${c === actual ? ' <span class="tg">en el viaje</span>' : ''}${bloq ? ' <span class="tg" style="color:var(--bad)">⛔ bloqueado</span>' : ''}</span>
@@ -7030,8 +7063,10 @@ function elegirVC(cond, placa){
   const pv = placaNorm((campoVC('placa') || {}).value || '');
   if (placa) ponerVC('placa', placaNorm(placa));
   if (cond) { ponerVC('conductor', cond);
-    if (!placa) { const ps = placasDe(conductorReg(cond));
-      if (ps.length === 1 && ps[0] !== pv) { ponerVC('placa', ps[0]); toast(`Placa ${ps[0]}: la que maneja ${cond}. Revísela`); }
+    if (!placa) { const ps = placasDe(conductorReg(cond)).filter(p => !vehNoAsignable(vehiculoReg(p)));   // 9-dic: no llega sola una placa archivada
+      const todas = placasDe(conductorReg(cond));
+      if (!ps.length && todas.length) toast(`${cond}: ${todas.join(', ')} no se puede asignar (archivada o bloqueada en el registro). Elija la placa de este viaje`, 9000);
+      else if (ps.length === 1 && ps[0] !== pv) { ponerVC('placa', ps[0]); toast(`Placa ${ps[0]}: la que maneja ${cond}. Revísela`); }
       else if (ps.length > 1 && !ps.includes(pv)) { toast(`${cond} maneja ${ps.join(', ')}: toque la placa de este viaje`); $('#condBuscar').value = cond; pintarVC(); return; } } }
   else if (placa) { const cs = conductoresDePlaca(placa), ya = conductorReg((campoVC('conductor') || {}).value || '');
     if (cs.length === 1 && cs[0] !== ya) { ponerVC('conductor', cs[0].nombre); toast(`${cs[0].nombre}: quien maneja ${placaNorm(placa)}. Revíselo`); }
@@ -7657,7 +7692,7 @@ async function cambiarLugarPorCuadro(id){
 // programación mensual: busca el cuadro del mes en los correos; si ya está aplicado, ofrece cerrar la acción
 async function atajoProgramacion(b){
   // si el tablero ya trajo los cuadros hace poco (para el texto del botón), abre con esos, sin esperar al servidor
-  if (CUADROS_PROG && Date.now() - CUADROS_PROG.t < CUADROS_PROG_MIN * 60e3) { const c = cuadroDeAccion(b); if (c) return abrirCuadroProgramacion(c, cuadroViejo(b, c)); }
+  if (CUADROS_PROG && Date.now() - CUADROS_PROG.t < CUADROS_PROG_MIN * 60e3) { const c = cuadroDeAccion(b); if (c) return abrirCuadroProgramacion(c, cuadroViejo(b, c), b); }
   toast('Buscando el cuadro de programación en los correos…');
   try {
     // 10-nov ("tarda mucho en cargar el cuadro"): antes barría SIEMPRE los últimos 20 días del buzón. Ahora solo desde el día del
@@ -7675,24 +7710,84 @@ async function atajoProgramacion(b){
     if (!liviana) c = await buscar(dias);
     if (!c && !liviana && dias < 20) { toast('No está en los correos recientes: busco en los últimos 20 días, tarda más…'); c = await buscar(20); }
     if (!c) { accionEnCurso = null; return toast('No encontré el cuadro de programación en los correos de los últimos 20 días'); }
-    abrirCuadroProgramacion(c, cuadroViejo(b, c));
+    abrirCuadroProgramacion(c, cuadroViejo(b, c), b);
   } catch(e) { accionEnCurso = null; toast('No se pudo leer el buzón: ' + e.message); }
 }
 // viejo (cuadroViejo): el cuadro que se abre no es el del correo de la acción. 23-nov (auditoría): la ventana no lo miraba; con un cuadro más nuevo
 // sin leer proponía "ya está aplicada, ¿marcar hecha?" o abría el cuadro viejo con las casillas marcadas y «Aplicar» activo.
-function abrirCuadroProgramacion(c, viejo){
-  if (viejo) return abrirProgramacion(c, viejo);
-  const R = compararVigente(c), mes = nombreMes(mesIso(c));
-  if (R.filas.every(f => ['igual', 'documento'].includes(f.accion)) &&!(R.fuera||[]).length && !(R.cancelados || []).some(x => x.v)) {
-    if (confirm(`La programación de ${mes} ya está aplicada en el tablero (${R.filas.length} de ${R.filas.length} iguales).\n\n¿Marcar la acción como hecha?`))
-      cerrarAccionEnCurso('programacion', `programación de ${mes} ya aplicada en el tablero`);
+function abrirCuadroProgramacion(c, viejo, b){
+  if (viejo) return abrirProgramacion(c, viejo, b);
+  const R = compararVigente(c), mes = nombreMes(mesIso(c)), P = propuestaDeAccion(b);
+  // 9-dic: un cambio que la acción no propone no la deja pendiente, pero se dice cuál es y «Cancelar» abre el cuadro para revisarlo
+  const sinProp = R.filas.filter(f => ['cambiar', 'reusar'].includes(f.accion) && !pendientePorAccion(f, P));
+  if (R.filas.every(f => ['igual', 'documento'].includes(f.accion) && !pendientePorAccion(f, P) || sinProp.includes(f)) &&!(R.fuera||[]).length && !(R.cancelados || []).some(x => x.v)) {
+    const iguales = R.filas.length - sinProp.length;
+    if (confirm(`La programación de ${mes} ya está aplicada en el tablero en lo que propone la acción (${iguales} de ${R.filas.length} iguales).`
+      + (sinProp.length ? `\n\nEl cuadro trae ${sinProp.length} ${sinProp.length === 1 ? 'cambio' : 'cambios'} que la acción no propone: ${sinProp.map(f => f.v.id).join(', ')}. Cancelar abre el cuadro para revisarlos.` : '')
+      + `\n\n¿Marcar la acción como hecha?`))
+      cerrarAccionEnCurso('programacion', `programación de ${mes} ya aplicada en el tablero${sinProp.length ? ` (${sinProp.length} sin proponer: ${sinProp.map(f => f.v.id).join(', ')})` : ''}`);
+    else if (sinProp.length) abrirProgramacion(c, null, b);
     else accionEnCurso = null;
     return;
   }
-  abrirProgramacion(c);
+  abrirProgramacion(c, null, b);
 }
 
 let PROG = null;
+
+/* 9-dic-2026 («que solo cambie lo que está proponiendo en acciones»: la acción nombraba tres viajes y nueve nuevos; se aplicaron cinco
+ * cambios, uno a un viaje que la acción no nombraba). La ventana y la tarjeta comparan el cuadro con la base y pueden encontrar más cambios
+ * que los que LogxIA propuso; esos se muestran, pero solo van marcados por defecto los viajes que la acción nombra (EXPO-…, su booking, o
+ * datosNuevos.viajes si la rutina lo manda). Si la acción no nombra ningún viaje, se marca como antes. Las filas «Nuevo» van marcadas,
+ * salvo la que puede ser un viaje ya llenado (posible). Lo que no va marcado no deja la acción pendiente. */
+// Revisión (cinco rondas): solo cuentan los viajes y los bookings de viajes que existen (no un pedido, un contenedor, una fecha o el booking de
+// una fila nueva); el booking nuevo que la acción da para una fila emparejada también la nombra; un booking que comparten varios contenedores
+// no arrastra al otro si la acción ya nombra uno por su EXPO-…. datosNuevos.viajes, si trae algún viaje, manda.
+// Lo que va en una ORACIÓN que pide no aplicar o confirmar antes queda POR DECIDIR: sin marcar, con aviso, y la acción sigue pendiente
+// hasta que alguien lo marque o la cierre a mano. También un destino nombrado ahí sin EXPO-… («Brasil cargue 22→23 (no aplicar sin
+// confirmar)»). No se adivina a qué parte de la oración se refiere la negación: la oración es larga a propósito (solo la cortan «;» y un
+// punto seguido de mayúscula; no el salto de línea ni «vs.») y la lista de formas es amplia. Si duda, pide una decisión de más; nunca aplica
+// algo solo ni cierra la acción en silencio. Si la acción nombra algo, lo que no nombra va sin marcar (no «todo marcado como antes»).
+const NO_PROPONE = /\bno\b|\bexcep|\bsalvo\b|\bmenos\b|\btampoco\b|\b(?:sin|por|hasta|antes\s+de|requiere|pendientes?\s+de)\s+(?:confirm|aprob|valid|verific)|\bconfirmar\s+(?:con|antes)\b|\bantes\s+de\s+aplicar\b/i;
+function frasesDeAccion(txt){
+  const o = String(txt || '').split(/;|\.\s+(?=[A-ZÁÉÍÓÚÑ¿¡])/);
+  return {si: o.filter(t => !NO_PROPONE.test(t)).join(' '), no: o.filter(t => NO_PROPONE.test(t)).join(' ')};
+}
+function propuestaDeAccion(b){
+  if (!b) return null;
+  let d = {}; try { d = JSON.parse(b.datosNuevos || '{}') || {}; } catch(e) {}
+  const {si, no} = frasesDeAccion([b.accion, b.resumen].join(' . '));
+  // EXPO-66 y EXPO-066 son el mismo viaje
+  const claveId = x => { const m = String(x).toUpperCase().match(/^(EXPO|IMPO|NAC)-0*(\d+)$/); return m ? m[1] + '-' + Number(m[2]) : ''; };
+  const porClave = new Map(viajes.map(v => [claveId(v.id), String(v.id).toUpperCase()]));
+  const idsDe = t => (String(t).match(/\b(?:EXPO|IMPO|NAC)-\d+\b/gi) || []).map(x => porClave.get(claveId(x))).filter(Boolean);
+  const codsDe = t => (String(t).match(/\b[A-Z0-9]{6,}\b/gi) || []).filter(x => /\d/.test(x)).map(compacto);
+  const lista = Array.isArray(d.viajes) && d.viajes.length ? idsDe(d.viajes.join(' ')) : null;
+  const dudas = new Set([...idsDe(no), ...codsDe(no)]);
+  const ids = new Set((lista || idsDe(si)).filter(x => !dudas.has(x)));
+  // el booking de un viaje nombrado por su EXPO-… no nombra a los demás contenedores de ese booking
+  const bkDeIds = new Set(viajes.filter(v => ids.has(String(v.id).toUpperCase()) && bookingReal(v.booking)).map(v => compacto(v.booking)));
+  const bkViaje = new Set(viajes.filter(v => bookingReal(v.booking)).map(v => compacto(v.booking)));
+  const cods = new Set(lista ? [] : codsDe(si).filter(x => !dudas.has(x) && !bkDeIds.has(x)));
+  const bks = new Set([...cods].filter(x => bkViaje.has(x)));
+  const noTxt = minus(no);
+  return ids.size || bks.size || dudas.size || noTxt.trim() ? {ids, bks, cods, dudas, noTxt, nombra: !!(ids.size || bks.size || dudas.size)} : null;
+}
+// la acción pone la fila en duda: la nombra (EXPO-… o booking) o nombra su destino en una oración de «no aplicar / confirmar antes»
+const dudaPorAccion = (f, P) => !!P && (!!f.v && P.dudas.has(String(f.v.id).toUpperCase()) || [f.r.booking, f.v && f.v.booking].some(x => !!bookingReal(x) && P.dudas.has(compacto(x)))
+  || [f.r.pais, f.v && f.v.pais].some(x => minus(x || '').trim().length >= 4 && P.noTxt.includes(minus(x).trim())));
+// «reusar» reemplaza una fila «Nuevo» (un contenedor sin viaje): va marcada como las nuevas, salvo que esté en duda
+const propuestaPorAccion = (f, P) => !P || !dudaPorAccion(f, P) && (f.accion !== 'cambiar' || !P.nombra || P.ids.has(String(f.v.id).toUpperCase())
+  || [f.r.booking, f.v.booking].some(x => !!bookingReal(x) && P.bks.has(compacto(x))) || !!bookingReal(f.r.booking) && P.cods.has(compacto(f.r.booking)));
+const marcarPorDefecto = (f, P) => ['crear', 'cambiar', 'reusar'].includes(f.accion) && !!propuestaPorAccion(f, P) && !f.posible;
+// lo que queda por decidir: lo propuesto, lo que está en duda y las filas «Nuevo» que pueden ser un viaje ya llenado (no se dejan sin decidir)
+// (una fila «Manda el documento» que la acción pide confirmar también: el tablero dejó lo del documento y alguien debe decir si está bien)
+const pendientePorAccion = (f, P) => marcarPorDefecto(f, P) || ['crear', 'cambiar', 'reusar', 'documento'].includes(f.accion) && dudaPorAccion(f, P) || f.accion === 'crear' && !!f.posible;
+// lo que la fila trae aparte de sus cambios: pasos ya hechos que el cuadro no cambia y por qué no va marcada
+const notasFilaProg = (f, P) => [
+  ...Object.entries(f.hechos || {}).map(([k, x]) => `✔ ${(CAMPOS_PROG.find(c => c[0]===k)||[k,k])[1]} ${fv(f.v[k])} ya se hizo (confirmado): el cuadro dice ${fv(x)}, no se cambia`),
+  ...(f.posible ? [`⚠ Puede ser ${f.posible.id} (ya llenado el ${fd(fechaPaso(f.posible, 'fechaCargue'))}, ${bookingReal(f.posible.booking) ? 'booking ' + f.posible.booking : 'sin booking'}): créelo solo si es otro contenedor`] : []),
+  ...(['crear', 'cambiar', 'reusar'].includes(f.accion) && dudaPorAccion(f, P) ? ['⚠ La acción pide confirmar antes de aplicarlo (lea su texto): márquelo solo si ya se confirmó; la acción sigue pendiente hasta decidirlo'] : ['cambiar', 'reusar'].includes(f.accion) && !propuestaPorAccion(f, P) ? ['⚠ La acción de LogxIA no propone este viaje: márquelo solo si de verdad cambió'] : [])];
 
 const CAMPOS_PROG = [['mesProg','Mes programado'],['fechaCargue','Llenado'],['fechaRetiro','Retiro del vacío'],['pais','País'],['unidad','Unidad'],['mn','Motonave'],['cierreDoc','Cierre doc'],
   ['etd','ETD'],['eta','ETA'],['booking','Booking'],['fwd','FWD'],['puerto','Puerto']];
@@ -7745,28 +7840,48 @@ function compararProgramacion(c){
   // la programación inicial es tentativa: el booking define qué viaje es cuál y, mientras no hay, la motonave. Un viaje con otro
   // booking es otra exportación y nunca se empareja con la fila; entre candidatos, primero la misma nave y luego la fecha más cercana
   const compatible = (x, r) => sinBk(x.booking) || sinBk(r.booking) || eq(x.booking, r.booking);
-  const candidatos = (r, f) => libres().filter(x => enMes(x) && eq(x.pais, r.pais) && compatible(x, r) && f(x))
+  // 9-dic (EXPO-041: retiro 1-dic y llenado 2-dic confirmados, rechazado en puerto y todavía abierto; el cuadro del 7-dic trajo cuatro
+  // contenedores NUEVOS a Costa Rica sin booking y la fila del 14-dic se lo llevó como «movido»: retiro, llenado, cierre, ETD y ETA ajenos, y
+  // el contenedor del 14-dic quedó sin viaje). Un viaje ya llenado es un contenedor que existe: sin booking solo se empareja con la fila de
+  // SU mismo día de llenado; nunca es un contenedor «movido» de fecha ni de mes
+  // Lleno = el llenado (o un paso posterior: entrega en puerto, zarpe) está hecho y confirmado de verdad (dominio hechoDesde); no los viajes
+  // ya terminados, que emparejar() protege aparte (solo les anota el mes)
+  const lleno = x => !terminado(x) && hechoDesde(x, 'fechaCargue');
+  const candidatos = (r, f) => libres().filter(x => enMes(x) && eq(x.pais, r.pais) && compatible(x, r) && (!lleno(x) || fechaPaso(x, 'fechaCargue') === r.fechaCargue) && f(x))
     .sort((a, b) => (eq(b.mn, r.mn) - eq(a.mn, r.mn)) || (iguales(b, r) - iguales(a, r)) || cerca(a, r) - cerca(b, r));
   // filas gemelas (mismo destino, fecha y nave, sin booking): cada una se queda con el viaje que ya tiene su cierre, ETD y ETA
   function iguales(x, r){ return ['cierreDoc', 'etd', 'eta'].filter(k => r[k] && String(x[k]||'') === r[k]).length; }
   // 5-nov (Argentina EXPO-007/012: Jhonier cambió fecha, nave, puerto y puso booking, y la pantalla proponía crear 2 viajes más): un
   // viaje abierto del mismo destino y mes SIN booking es el mismo contenedor movido aunque su observación no diga "programación"
   const movido = r => candidatos(r, x => !terminado(x) && (sinBk(x.booking) || /programaci/i.test(x.observacion||'')))[0];
+  // 9-dic (revisión): cada viaje ya llenado DE ESTE MES se queda primero con SU fila: la compatible del mismo destino que trae su fecha planeada
+  // o, si no, la más cercana a su llenado (hasta 3 días; luego la misma nave). Nunca la fila que coincide exacta (día y nave) con otro viaje
+  // sin llenar: esa es de ese viaje. Desempate fijo (fecha y número de fila): el orden del cuadro no decide. Un lleno de otro mes no toma
+  // filas de este: si quedó sin fila, lo avisa «posible» (abajo)
+  const exactaDeOtro = r => expo.some(y => !usados.has(y.id) && !lleno(y) && !terminado(y) && enMes(y) && eq(y.pais, r.pais) && compatible(y, r)
+    && fechaPaso(y, 'fechaCargue') === r.fechaCargue && (!r.mn || !y.mn || eq(y.mn, r.mn)));
+  const suPlan = (x, r) => !!x.planCargue && String(x.planCargue).slice(0, 10) === r.fechaCargue;
+  const porLleno = prog.map(() => null);
+  expo.filter(x => !usados.has(x.id) && lleno(x) && enMes(x)).flatMap(x => prog.map((r, i) => ({x, r, i})))
+    .filter(({x, r, i}) => !porBooking[i] && eq(x.pais, r.pais) && compatible(x, r) && (suPlan(x, r) || cerca(x, r) <= 3*864e5) && !exactaDeOtro(r))
+    .sort((a, b) => suPlan(b.x, b.r) - suPlan(a.x, a.r) || cerca(a.x, a.r) - cerca(b.x, b.r) || eq(b.x.mn, b.r.mn) - eq(a.x.mn, a.r.mn)
+      || String(a.r.fechaCargue).localeCompare(String(b.r.fechaCargue)) || String(a.r.n).localeCompare(String(b.r.n), undefined, {numeric: true}) || String(a.x.id).localeCompare(String(b.x.id)))
+    .forEach(({x, i}) => { if (porLleno[i] || usados.has(x.id)) return; usados.add(x.id); porLleno[i] = x; });
   const pendientes = [];
   const filas = prog.map((r, i) => {
-    let v = porBooking[i]
+    let v = porBooking[i] || porLleno[i]
       || candidatos(r, x => x.fechaCargue===r.fechaCargue && eq(x.mn, r.mn))[0]
       || candidatos(r, x => r.mn && eq(x.mn, r.mn) && /programaci/i.test(x.observacion||''))[0]
       || candidatos(r, x => x.fechaCargue===r.fechaCargue)[0];
     let reusar = false;
     // un viaje que esperaba fecha (reprogramado, sin booking) del mismo destino se reutiliza en lugar de crear otro
-    if (!v) { v = libres().find(x => eq(x.pais, r.pais) && (!x.booking || /sin info|pend/i.test(x.booking)) && /reprogram/i.test(x.observacion||'')); reusar = !!v; }
+    if (!v) { v = libres().find(x => eq(x.pais, r.pais) && !lleno(x) && (!x.booking || /sin info|pend/i.test(x.booking)) && /reprogram/i.test(x.observacion||'')); reusar = !!v; }
     if (!v) { pendientes.push(i); return {r, accion:'crear'}; }
     return emparejar(r, v, reusar);
   });
   // segunda vuelta: una fila sin viaje toma el viaje movido del mismo destino antes de crear uno nuevo
   // antes de crear se verifica también fuera del mes: un viaje abierto del mismo destino y la misma nave (Jhonier lo pasó de mes)
-  const deOtroMes = r => r.mn && libres().filter(x => eq(x.pais, r.pais) && eq(x.mn, r.mn) && compatible(x, r) && !terminado(x))
+  const deOtroMes = r => r.mn && libres().filter(x => eq(x.pais, r.pais) && eq(x.mn, r.mn) && compatible(x, r) && !terminado(x) && !lleno(x))
     .sort((a, b) => cerca(a, r) - cerca(b, r))[0];
   pendientes.forEach(i => { const v = movido(filas[i].r) || deOtroMes(filas[i].r); if (v) filas[i] = emparejar(filas[i].r, v, false); });
   // una fila que el equipo ya anuló (mismo booking y bodega, viaje Cancelado) no se vuelve a crear aunque Jhonier la siga listando
@@ -7775,10 +7890,12 @@ function compararProgramacion(c){
     usados.add(v.id);
     // ya ejecutado: solo se le anota el mes de la programación
     if (terminado(v) && !reusar) return String(v.mesProg||'').slice(0, 7)===mes ? {r, v, accion:'igual', cambios:{}} : {r, v, accion:'cambiar', cambios:{mesProg: mes}};
-    const d = datosProg(r), cambios = {};
+    const d = datosProg(r), cambios = {}, hechos = {};
     Object.entries(d).forEach(([k, x]) => {
       if (!x) return;
       if (k==='fechaRetiro' && v.fechaRetiro && v.fechaCargue===r.fechaCargue) return;   // el retiro real no se toca si el llenado sigue igual
+      // 9-dic: un paso hecho y confirmado (retiro, llenado, entrega en puerto, zarpe, llegada) es un hecho; el cuadro trae planes. Se muestra, no se aplica
+      if (pisaPasoHecho(v, {[k]: x}).length) { hechos[k] = x; return; }
       // motonave: "EVER FRONT 0802-040" y "EVER FRONT 0802-040W" son la misma (el documento agrega la letra del sentido)
       if (k==='mn' && v.mn && (compacto(v.mn).startsWith(compacto(x)) || compacto(x).startsWith(compacto(v.mn)))) return;
       if (/^fecha|^cierre|^etd|^eta/.test(k) ? String(v[k]||'') !== x : !eq(v[k], x)) cambios[k] = x;
@@ -7801,7 +7918,7 @@ function compararProgramacion(c){
       cambios.observacion = observacionConBodega(v.observacion, lugar.cuadro);
     }
     const hay = Object.keys(cambios).length;
-    return {r, v, accion: reusar ? 'reusar' : hay ? 'cambiar' : Object.keys(doc).length ? 'documento' : 'igual', cambios, doc, lugar};
+    return {r, v, accion: reusar ? 'reusar' : hay ? 'cambiar' : Object.keys(doc).length ? 'documento' : 'igual', cambios, doc, lugar, hechos};
   }
   // 19-nov (pedido del usuario: "en el correo de Jhonier venían 3 cancelados, ¿no se están detectando?"): Jhonier cancela un cargue
   // poniendo CANCELADO donde iba la fecha de cargue. Antes esas filas se leían como "contenedores sin fecha: pídale la fecha a Jhonier"
@@ -7813,7 +7930,15 @@ function compararProgramacion(c){
     const v = libres().filter(x => eq(x.pais, r.pais) && (!bk || sinBk(x.booking) || eq(x.booking, bk)))
       .sort((a, b) => ((bk && eq(b.booking, bk)) - (bk && eq(a.booking, bk))) || (r.bodega ? eq(bodegaDe(b), bodegaFila(r)) - eq(bodegaDe(a), bodegaFila(r)) : 0) || (enMes(b) - enMes(a)))[0] || null;   // de dos contenedores del mismo booking, el de la bodega de la fila
     if (v) usados.add(v.id);
-    return {r, v, conMovimiento: !!v && (terminado(v) || !!v.placa)};
+    return {r, v, conMovimiento: !!v && (terminado(v) || !!v.placa || lleno(v))};
+  });
+  // 9-dic: un viaje ya llenado, sin booking, que quedó sin fila (se llenó otro día del que dice el cuadro) puede ser el mismo contenedor que
+  // una fila «Nuevo» del mismo destino a pocos días: esa fila no va marcada (sería un viaje repetido); la persona decide. Uno por viaje
+  // (revisión: también con booking —la fila aún dice PTE— y del mes anterior —Jhonier lo pasó de mes—; primero la misma nave)
+  libres().filter(x => lleno(x)).forEach(x => {
+    const f = filas.filter(f => f.accion==='crear' && !f.posible && eq(f.r.pais, x.pais) && compatible(x, f.r) && cerca(x, f.r) <= 7*864e5)
+      .sort((a, b) => (eq(b.r.mn, x.mn) - eq(a.r.mn, x.mn)) || cerca(x, a.r) - cerca(x, b.r))[0];
+    if (f) f.posible = x;
   });
   const fuera = libres().filter(x => enMes(x) && /programaci/i.test(x.observacion||'') && !terminado(x));
   const cuenta = k => filas.filter(f => f.accion===k).length;
@@ -7823,8 +7948,8 @@ function compararProgramacion(c){
   return {filas, fuera, cuadre, cancelados};
 }
 
-function abrirProgramacion(c, viejo){
-  PROG = {c, viejo: viejo || null, ...compararVigente(c)};
+function abrirProgramacion(c, viejo, b){
+  PROG = {c, viejo: viejo || null, accion: b || null, ...compararVigente(c)};
   $('#progUsuario').value = usuarioGuardado() || $('#barridoUsuario').value || '';
   $('#progTitulo').textContent = `Programación de cargues · ${c.asunto.replace(/^(RE|RV|FW|FWD)\s*:\s*/i, '').replace(/\[EXTERNAL\]\s*/i, '')}`;
   $('#progSub').innerHTML = `Versión del ${esc(c.fecha.replace('T', ' '))}${c.parcial ? ' <b>(tabla parcial: no es el cuadro completo del mes)</b>' : ''}${PROG.con.length ? `, <b>con lo que cambió el del ${esc(PROG.con.map(cuadroTxt).join(' y el del '))}</b>` : ''} · ${esc(c.firma || c.remitente.replace(/<.*>/, ''))} · ${PROG.cuadre.contenedores} contenedores. Se crean los viajes que faltan y se proponen los cambios de esta versión; los cambios de fecha quedan como reprogramación con su causa. Nada se guarda sin “Aplicar”.`;
@@ -7842,16 +7967,18 @@ function pintarProgramacion(){
   // lo que el cuadro dice distinto de un dato de documento/correo aprobado: por defecto se deja el del documento; cada uno tiene su
   // casilla "usar el del cuadro" (5-nov: "no está dejando seleccionar para aplicar") y aplicarProgramacion la suma a los cambios
   const notaDoc = (f, i) => Object.entries(f.doc || {}).map(([k, d]) => `<br><label class="sub" style="color:var(--warn);display:inline-flex;gap:4px;align-items:flex-start"><input type="checkbox" data-pd="${i}" data-pk="${k}" onchange="marcarDocProg(${i})"> <span>⚠ ${esc(ETIQ_HIST[k])}: documento <b>${esc(fv(f.v[k]))}</b> (${esc(String(d.h.usuario || '').replace(/\s*\(.*\)\s*$/, ''))}, ${esc(fd(new Date(Date.parse(d.h.fecha) - 5 * 36e5).toISOString().slice(0, 10)))}) · cuadro <b>${esc(fv(d.cuadro))}</b>. Marque para usar el del cuadro.</span></label>`).join('');
+  const P = propuestaDeAccion(PROG.accion);
   const fila = (f, i) => {
+    const notas = notasFilaProg(f, P).map(t => `<br><span class="sub" style="color:var(${t[0]==='✔' ? '--muted' : '--warn'})">${esc(t)}</span>`).join('');
     const [txt, col] = ET[f.accion], movFecha = f.v && ['fechaCargue','fechaRetiro'].some(k => k in (f.cambios||{}) && f.v[k]);
     const det = f.accion==='crear' ? `<span class="sub">Retiro del vacío ${fd(addDias(f.r.fechaCargue, -1))}${f.r.bodega && !/planta/i.test(f.r.bodega) ? ' · bodega '+esc(f.r.bodega) : ''}</span>`
       : `<b>${esc(f.v.id)}</b> ${f.v.placa ? `<span class="sub">${esc(f.v.placa)}</span>` : ''}${f.accion==='reusar' ? ' <span class="sub">(esperaba fecha: se reabre)</span>' : ''}<br>`
         + Object.entries(f.cambios||{}).filter(([k]) => k!=='situacion').map(([k, x]) => k === 'observacion' && f.lugar ? `<span class="sub">Lugar de llenado: ${esc(lugarTxt(f.lugar.antes))} → <b>${esc(lugarTxt(f.lugar.cuadro))}</b></span>` : `<span class="sub">${esc((CAMPOS_PROG.find(c => c[0]===k)||[k,k])[1])}: ${esc(k==='mesProg' ? (f.v[k] ? nombreMes(String(f.v[k]).slice(0, 7)) : '—') : fv(f.v[k]))} → <b>${esc(k==='mesProg' ? nombreMes(x) : fv(x))}</b></span>`).join('<br>') + notaDoc(f, i);
     // "Manda el documento": la fila se puede marcar (sin marcar por defecto); marcarla usa lo del cuadro en todos sus datos
-    return `<tr><td><input type="checkbox" data-pi="${i}" ${['igual', 'anulado'].includes(f.accion) ? 'disabled' : f.accion==='documento' ? `onchange="marcarFilaDocProg(${i}, this.checked)"` : PROG.viejo ? '' : 'checked'}></td><td>${f.r.n}</td><td style="white-space:nowrap">${fd(f.r.fechaCargue)}</td>
+    return `<tr><td><input type="checkbox" data-pi="${i}" ${['igual', 'anulado'].includes(f.accion) ? 'disabled' : f.accion==='documento' ? `onchange="marcarFilaDocProg(${i}, this.checked)"` : PROG.viejo || !marcarPorDefecto(f, P) ? '' : 'checked'}></td><td>${f.r.n}</td><td style="white-space:nowrap">${fd(f.r.fechaCargue)}</td>
       <td>${esc(f.r.pais)}<br><span class="sub">${esc(f.r.unidad)}</span></td><td>${esc(f.r.mn||'—')}<br><span class="sub">cierre ${fd(f.r.cierreDoc)} · ETD ${fd(f.r.etd)}</span></td>
       <td>${esc(f.r.booking || 'PTE')}<br><span class="sub">${esc(f.r.fwd)} · ${esc(f.r.puerto)}</span></td>
-      <td><span class="tg" style="background:color-mix(in srgb, ${col} 15%, transparent);color:${col}">${txt}</span>${f.de ? ` <span class="sub">↻ según el cuadro del ${esc(cuadroTxt(f.de))}</span>` : ''}<br>${det}
+      <td><span class="tg" style="background:color-mix(in srgb, ${col} 15%, transparent);color:${col}">${txt}</span>${f.de ? ` <span class="sub">↻ según el cuadro del ${esc(cuadroTxt(f.de))}</span>` : ''}<br>${det}${notas}
       ${movFecha || f.accion==='reusar' ? `<div style="margin-top:4px">${htmlCausas('prog-causa').replace('<select class="prog-causa">', `<select class="prog-causa" data-pc="${i}">`).replace('value="Cliente (Reckitt)"', 'value="Cliente (Reckitt)" selected')}</div>` : ''}</td></tr>`;
   };
   const n = k => PROG.filas.filter(f => f.accion===k).length;
@@ -7889,13 +8016,16 @@ async function aplicarProgramacion(op){
   // datos de documento que el equipo decidió reemplazar por lo del cuadro (casillas data-pd); su fila entra aunque no esté marcada
   const docSel = {};
   if (!rapido) document.querySelectorAll('#progLista [data-pd]:checked').forEach(x => { (docSel[x.dataset.pd] = docSel[x.dataset.pd] || []).push(x.dataset.pk); });
-  const marcadas = new Set((rapido ? (op.indices ? op.indices.map(String) : PROG.filas.map((f, i) => ['crear', 'cambiar', 'reusar'].includes(f.accion) ? String(i) : '').filter(Boolean))
+  const P = propuestaDeAccion(PROG.accion), accion = PROG.accion;
+  const marcadas = new Set((rapido ? (op.indices ? op.indices.map(String) : PROG.filas.map((f, i) => marcarPorDefecto(f, P) ? String(i) : '').filter(Boolean))
     : [...document.querySelectorAll('#progLista [data-pi]:checked')].map(x => x.dataset.pi)).concat(Object.keys(docSel)));
   const sel = [...marcadas].map(i => PROG.filas[+i]);
   // 19-nov: los cancelados que Jhonier marcó CANCELADO y la persona dejó marcados (solo desde la ventana; el "Aplicar" rápido no cancela nada)
   const canSel = rapido ? [] : [...document.querySelectorAll('#progLista [data-pcan]:checked')].map(x => (PROG.cancelados || [])[+x.dataset.pcan]).filter(x => x && x.v);
   if (!sel.length && !canSel.length) return toast('No hay filas seleccionadas');
-  const quedan = rapido ? PROG.filas.filter((f, i) => ['crear', 'cambiar', 'reusar'].includes(f.accion) && !marcadas.has(String(i))).length : 0;   // sin aplicar: la acción sigue pendiente
+  // sin aplicar: la acción sigue pendiente. 9-dic: solo cuenta lo que la acción propone (lo que va marcado por defecto)
+  // 9-dic (revisión): también desde la ventana; lo que no se marcó y estaba propuesto, en duda o «posible» deja la acción pendiente
+  const quedan = PROG.filas.filter((f, i) => pendientePorAccion(f, P) && !marcadas.has(String(i))).length;
   const c = PROG.c, viejo = PROG.viejo, mesTxt = mesDeCuadro(c), quien = `${usuario} (programación ${mesTxt}, correo ${c.fecha.slice(0, 10)})`;
   const post = b => api(b.action, {...b, usuario: quien});
   const btnAplicar = $('#progAplicar'); if (btnAplicar) btnAplicar.disabled = true;
@@ -7936,14 +8066,14 @@ async function aplicarProgramacion(op){
     await cargar(); render();
     if (quedan + omitidas) { accionEnCurso = null; toast(`Quedan ${quedan + omitidas} ${quedan + omitidas === 1 ? 'viaje' : 'viajes'} por actualizar: la acción sigue pendiente`, 6000); }
     else cerrarAccionEnCurso('programacion', `${rapido ? 'LogxIA aplicó la programación' : 'programación aplicada en el tablero'} (${crear.length} creados, ${sel.length - crear.length} actualizados)`);
-    PROG = {c, viejo, ...compararVigente(c)}; pintarProgramacion();
+    PROG = {c, viejo, accion, ...compararVigente(c)}; pintarProgramacion();
   } catch(e) {
     // 19-nov (revisión): si ya se habían creado viajes y falló un update, la ventana seguía con esas filas como "crear" y al reintentar se
     // creaban otra vez. Se recarga y se vuelve a comparar con lo que quedó guardado.
     // 27-nov (auditoría): si la recarga tampoco responde, la ventana se queda con datos viejos y las filas siguen diciendo "crear"; se dice
     // tal cual (antes decía "se recargó" sin haberlo logrado). Aplicar de nuevo no repite los viajes: el servidor reconoce el envío (uid).
     let recargo = false;
-    try { recargo = (await cargar()) !== false; render(); PROG = {c, viejo, ...compararVigente(c)}; pintarProgramacion(); } catch (e2) {}
+    try { recargo = (await cargar()) !== false; render(); PROG = {c, viejo, accion, ...compararVigente(c)}; pintarProgramacion(); } catch (e2) {}
     toast('No se pudo aplicar: ' + e.message + (recargo ? '. Se recargó el tablero: revise qué quedó pendiente.'
       : '. El tablero no pudo recargar: recargue la página antes de aplicar otra vez, para ver qué quedó guardado.'), 9000);
   }
@@ -7994,7 +8124,8 @@ function cambiosDeCorreo(c){
   if (b.operacion === 'IMPO') {
     // con subviaje, la fecha del correo es la del urbano (se ve en el subviaje), no la entrega del viaje padre
     const padre = viajePorId(c.viajeId), conSub = padre && hijosDe(padre).length;
-    if (c.fechaDescargue && c.fechaDescargue !== b.fechaCargue && !conSub) ch.fechaCargue = c.fechaDescargue;
+    // 9-dic: la cita del correo es un plan; si la entrega en bodega ya se hizo y está confirmada, no se cambia (dominio pisaPasoHecho)
+    if (c.fechaDescargue && c.fechaDescargue !== b.fechaCargue && !conSub && !pisaPasoHecho(padre || b, {fechaCargue: c.fechaDescargue}).length) ch.fechaCargue = c.fechaDescargue;
     if (c.tipo === 'Orden de retiro' && !b.fechaLevante) ch.fechaLevante = c.fecha.slice(0,10);
     const bod = bodegaDeCorreo(c.lugar);
     if (bod && !b.bodega) ch.bodega = bod;
@@ -8003,6 +8134,12 @@ function cambiosDeCorreo(c){
     if (!b.ciudadDevolucion && ciudadDevolucionDe(c.devolucion)) ch.ciudadDevolucion = ciudadDevolucionDe(c.devolucion);
   }
   return ch;
+}
+// 9-dic (revisión): la cita del correo que no se aplica porque la entrega en bodega ya se hizo: se muestra, no se ofrece (antes decía «al día»)
+function citaProtegidaDe(c){
+  const b = c.enBase || {}; if (b.operacion !== 'IMPO' || !c.fechaDescargue || c.fechaDescargue === b.fechaCargue) return '';
+  const v = viajePorId(c.viajeId) || b;
+  return !hijosDe(v).length && pisaPasoHecho(v, {fechaCargue: c.fechaDescargue}).length ? c.fechaDescargue : '';
 }
 const NOMBRES_CAMPO = {fechaCargue:'entrega en bodega', fechaLevante:'entrega de documentos', bodega:'bodega', contenedor:'contenedor', do:'DO', ciudadDevolucion:'ciudad de devolución'};
 // ciudad donde se devuelve el vacío según el correo: "CLO" = Cali; "Devolución de vacío: Bogotá" (13-nov, instrucciones de Agecoldex) = Bogotá
@@ -8032,9 +8169,10 @@ function pintarBarrido(){
     const aviso = c.viajeId || c.tipo === 'Programación' || c.tipo === 'Comodato' ? '' : avisoHiloCorreo(c);
     const btnC = x => `<button class="btn${aviso ? '' : ' primary'}" style="margin:4px 4px 0 0;padding:3px 10px" data-act="crearcont" data-i="${i}" data-c="${x}">Crear viaje del contenedor ${x}</button>`;
     if (c.viajeId) {
-      const ch = cambiosDeCorreo(c), n = Object.keys(ch).length;
-      estado = `<span style="color:var(--ok);font-weight:600">✓ ${esc(c.viajeId)}</span>` +
-        (n ? '<br>' + Object.entries(ch).map(([k, x]) => `<span style="color:var(--warn)">⚠ ${esc(NOMBRES_CAMPO[k]||k)}: ${esc(fmtCambio(k, x))}${k==='fechaCargue' && c.enBase.fechaCargue ? ` (base ${esc(fd(c.enBase.fechaCargue))})` : ''}</span>`).join('<br>') : '<br><span class="sub">al día</span>');
+      const ch = cambiosDeCorreo(c), n = Object.keys(ch).length, prot = citaProtegidaDe(c);
+      const notaProt = prot ? `<br><span class="sub">✔ La entrega en bodega ya se hizo (${esc(fd(c.enBase.fechaCargue))}, confirmada): el correo dice ${esc(fd(prot))}, no se cambia</span>` : '';
+      estado = `<span style="color:var(--ok);font-weight:600">✓ ${esc(c.viajeId)}</span>` + notaProt +
+        (n ? '<br>' + Object.entries(ch).map(([k, x]) => `<span style="color:var(--warn)">⚠ ${esc(NOMBRES_CAMPO[k]||k)}: ${esc(fmtCambio(k, x))}${k==='fechaCargue' && c.enBase.fechaCargue ? ` (base ${esc(fd(c.enBase.fechaCargue))})` : ''}</span>`).join('<br>') : prot ? '' : '<br><span class="sub">al día</span>');
       botones = (n ? btn(`Actualizar viaje (${n})`, 'aplicar', i, true) : '') + btn('Abrir viaje', 'abrir', i);
     } else if (c.tipo === 'Programación') {
       const P = compararVigente(c), n = k => P.filas.filter(f => f.accion===k).length;
@@ -9213,7 +9351,7 @@ montarDevolucion();
 // Al recargar guarda la vista, el modo, los filtros y el punto de la página (sessionStorage rkt-estado) e inicio.js los devuelve:
 // se ve igual que antes. La dirección nueva (?v=<nueva>) evita la copia guardada del navegador y de GitHub Pages. La sesión
 // "Ingresar como" se conserva. En la copia local sin publicar (app/index.html) no hace nada.
-const VERSION_TABLERO = '5ef82ec711';
+const VERSION_TABLERO = 'd410840602';
 const REVISAR_VERSION_MIN = 5;
 const ocupado = () => !!document.querySelector('.ov.open, #chat.open') || !!($('#mNCambios') && $('#mNCambios').textContent);
 // lo que se ve ahora (vista, modo, filtros, punto de la página), para dejarlo igual después de recargar (inicio.js restaurarEstado)
@@ -11030,24 +11168,32 @@ function cambiosDeAccion(b){
     const viejo = cuadroViejo(b, c);   // programacion.js: el cuadro que se compara es anterior al correo de la acción
     if (viejo && viejo.motivo === 'sinLeer') return {tipo: 'programacion', c, R: {filas: []}, filas: [], viejo};
     const R = compararVigente(c);   // su cuadro, con lo que cuadros posteriores cambiaron de esos viajes
+    // 9-dic: solo va marcado lo que la acción propone (programacion.js marcarPorDefecto); lo demás se muestra con su aviso, sin marcar
+    const P = propuestaDeAccion(b), nota = f => notasFilaProg(f, P).filter(t => t[0] === '⚠').map(t => ['Revise', '—', t]);
     const filas = R.filas.map((f, idx) => ({f, idx})).filter(({f}) => CAMBIOS_QH.includes(f.accion)).map(({f, idx}) => f.accion === 'crear'
-      ? {idx, viaje: 'Nuevo', nombre: [f.r.pais, f.r.unidad].filter(Boolean).join(' '), campos: [['Se crea el viaje', null, 'llenado ' + fv(f.r.fechaCargue) + (f.r.mn ? ' · ' + f.r.mn : '')]]}
-      : {idx, viaje: f.v.id, nombre: f.v.pais || '', campos: Object.entries(f.cambios || {}).filter(([k]) => k !== 'situacion').map(([k, x]) => k === 'observacion' && f.lugar
-        ? ['Lugar de llenado', lugarTxt(f.lugar.antes), lugarTxt(f.lugar.cuadro)] : [campoProg(k), verProg(k, f.v[k]), verProg(k, x)])});
+      ? {idx, key: ['n', f.r.n, f.r.fechaCargue, f.r.pais].join('|'), marcar: marcarPorDefecto(f, P), pendiente: pendientePorAccion(f, P), viaje: 'Nuevo', nombre: [f.r.pais, f.r.unidad].filter(Boolean).join(' '), campos: [['Se crea el viaje', null, 'llenado ' + fv(f.r.fechaCargue) + (f.r.mn ? ' · ' + f.r.mn : '')], ...nota(f)]}
+      : {idx, key: f.v.id, marcar: marcarPorDefecto(f, P), pendiente: pendientePorAccion(f, P), viaje: f.v.id, nombre: f.v.pais || '', campos: [...Object.entries(f.cambios || {}).filter(([k]) => k !== 'situacion').map(([k, x]) => k === 'observacion' && f.lugar
+        ? ['Lugar de llenado', lugarTxt(f.lugar.antes), lugarTxt(f.lugar.cuadro)] : [campoProg(k), verProg(k, f.v[k]), verProg(k, x)]), ...nota(f)]});
+    // revisión: dos filas «Nuevo» pueden traer el mismo número, día y destino (un cuadro posterior agregó un contenedor): la clave no se repite
+    const vistas = {}; filas.forEach(u => { const k = vistas[u.key] = (vistas[u.key] || 0) + 1; if (k > 1) u.key += '#' + k; });
     return {tipo: 'programacion', c, R, filas, viejo};
   }
   return null;
 }
 const textoCampo = ([k, a, n]) => a === null ? `${esc(k)}: <b class="qh-n">${esc(n)}</b>` : `<span class="sub">${esc(k)}:</span> <span class="qh-v">${esc(a || 'vacío')}</span> → <b class="qh-n">${esc(n)}</b>`;
 // la tarjeta de programación: tabla Hoy → Lo que llegó con una casilla por viaje (decisiones.js, tablaElegir: la misma de las tarjetas de datos)
-const unidadesDeCambios = c => c.filas.map((f, i) => ({key: String(i), viaje: f.viaje === 'Nuevo' ? 'Viaje nuevo' : f.viaje, nombre: f.nombre,
+// 9-dic (revisión): la clave es la fila (el viaje o la fila del cuadro), no la posición: al repintar sin una fila la marca no pasa a la de al lado
+const claveFilaQH = (f, i) => f.key || String(i);
+const unidadesDeCambios = c => c.filas.map((f, i) => ({key: claveFilaQH(f, i), viaje: f.viaje === 'Nuevo' ? 'Viaje nuevo' : f.viaje, nombre: f.nombre,
   campos: f.campos.map(([k, a, n]) => [k, a, `<b class="qh-n">${esc(n)}</b>`])}));
 function htmlCambios(b){
   const c = cambiosDeAccion(b); if (!c) return '';
   const aviso = c.viejo ? avisoCuadroViejo(c.c, c.viejo) : '';   // 23-nov: nunca una tabla vieja como si fuera la del correo
   if (!c.filas.length) return aviso;
   const deCuadro = c.tipo === 'programacion' && c.c ? ` · según el ${esc(deCuadroTxt(c.c, c.R))}` : '';
-  return aviso + `<details class="qh" open><summary>🤖 LogxIA ya lo preparó · <b>${c.filas.length}</b> ${c.filas.length === 1 ? 'viaje' : 'viajes'}${deCuadro} · marque los que quiere guardar</summary>${tablaElegir(b.id, unidadesDeCambios(c), true, 'prog', c.viejo ? 'ninguna' : 'todas')}</details>`;
+  const sin = c.filas.map((f, i) => f.marcar === false ? claveFilaQH(f, i) : '').filter(Boolean);   // 9-dic: lo que la acción no propone va sin marcar
+  const aparte = sin.length ? ` · <span style="color:var(--warn)">${sin.length} sin marcar: revíselos</span>` : '';
+  return aviso + `<details class="qh" open><summary>🤖 LogxIA ya lo preparó · <b>${c.filas.length}</b> ${c.filas.length === 1 ? 'viaje' : 'viajes'}${deCuadro}${aparte} · marque los que quiere guardar</summary>${tablaElegir(b.id, unidadesDeCambios(c), true, 'prog', c.viejo ? 'ninguna' : {sin})}</details>`;
 }
 const botonAplicar = b => { const c = cambiosDeAccion(b); return c && c.filas.length ? botonElegir(b.id) : ''; };
 // 23-nov (Gerencia: "antes me aparecía la ventana con lo que hay en la base y lo sugerido a cambiar"): desde el 12-nov, cuando hay cambios por guardar la
@@ -11060,11 +11206,11 @@ async function guardarSeleccion(id){
   const b = accionPorId(id), c = b && cambiosDeAccion(b);
   if (!c) return toast('Todavía no tengo los datos de esta acción: intente en un momento');
   const usuario = usuarioGuardado(); if (!usuario) { elegirUsuario(); return toast('Primero elija quién es y vuelva a presionar'); }
-  const sel = marcadasElegir(id).map(Number); if (!sel.length) return toast('Marque al menos un viaje');
+  const sel = marcadasElegir(id).map(k => c.filas.find((f, i) => claveFilaQH(f, i) === k)).filter(Boolean); if (!sel.length) return toast('Marque al menos un viaje');
   delete ELEC[id];   // tras guardar, la tarjeta se arma de nuevo con lo que quede
-  if (c.tipo === 'aplicar') { accionEnCurso = {id, tipo: 'aplicar', desde: Date.now()}; return aplicarAccion(b, true, sel.map(i => c.filas[i].clave)); }   // true: ya vio los cambios
-  PROG = {c: c.c, ...c.R}; accionEnCurso = {id, tipo: 'programacion', desde: Date.now()};
-  await aplicarProgramacion({rapido: true, usuario, indices: sel.map(i => c.filas[i].idx)});
+  if (c.tipo === 'aplicar') { accionEnCurso = {id, tipo: 'aplicar', desde: Date.now()}; return aplicarAccion(b, true, sel.map(f => f.clave)); }   // true: ya vio los cambios
+  PROG = {c: c.c, accion: b, ...c.R}; accionEnCurso = {id, tipo: 'programacion', desde: Date.now()};
+  await aplicarProgramacion({rapido: true, usuario, indices: sel.map(f => f.idx)});
 }
 
 // "Cerrar acción": un solo botón; pregunta por qué se cierra
@@ -11111,10 +11257,19 @@ async function confirmarHecha(id){
     if (!await preguntarSiNo(`No pude leer el cuadro más nuevo de Reckitt (${c.viejo.cuando}): no puedo comprobar que los viajes tengan lo que pedía esta acción.\n\n¿Cerrarla de todas formas?`, 'Sí, cerrarla sin verificar')) return;
     return marcarHecha(id, false, 'cerrada sin verificar: el cuadro más nuevo de Reckitt no se pudo leer');
   }
-  if (!c || !c.filas.length) return marcarHecha(id);
-  const q = await preguntarQuien(c);
+  // 9-dic (revisión): en la programación se verifica solo lo que la acción propone (lo que va marcado por defecto)
+  // lo propuesto, lo que está en duda y la fila que puede ser un viaje lleno (programacion.js pendientePorAccion); en las demás tarjetas, todo
+  const esperadas = c ? c.filas.filter(f => 'pendiente' in f ? f.pendiente : f.marcar !== false) : [];
+  // 9-dic (verificación): la tarjeta no muestra las filas «Manda el documento»; si la acción pedía confirmar una, no se cierra en silencio
+  const dudaDoc = a && a[0] === 'programacion' && c && c.R ? c.R.filas.filter(f => f.accion === 'documento' && dudaPorAccion(f, propuestaDeAccion(b))).map(f => f.v.id) : [];
+  if (!esperadas.length && dudaDoc.length) {
+    if (!await preguntarSiNo(`La acción pide confirmar ${dudaDoc.join(', ')} antes de aplicarlo, y el tablero lo dejó como dice el documento.\n\n¿Ya se confirmó con quien corresponde? ¿Cerrarla?`, 'Sí, cerrarla')) return;
+    return marcarHecha(id, false, `cerrada: ${dudaDoc.join(', ')} quedó como dice el documento (la acción pedía confirmar)`);
+  }
+  if (!esperadas.length) return marcarHecha(id);
+  const q = await preguntarQuien({...c, filas: esperadas});
   if (q === 'aplicar') { document.querySelector(`[data-b-guardar="${id}"]`)?.scrollIntoView({block: 'center', behavior: 'smooth'}); return; }
-  if (q === 'igual') return marcarHecha(id, false, `cerrada sin verificar: ${c.filas.length === 1 ? 'faltaba 1 viaje' : 'faltaban ' + c.filas.length + ' viajes'} por actualizar`);
+  if (q === 'igual') return marcarHecha(id, false, `cerrada sin verificar: ${esperadas.length === 1 ? 'faltaba 1 viaje' : 'faltaban ' + esperadas.length + ' viajes'} por actualizar`);
 }
 
 /* ---------- clases de acción (fase 1 del recorrido, 12-nov): qué hay que hacer, quién lo hace y cómo va ----------
@@ -11166,7 +11321,7 @@ function resumenCierre(){
  * (tablaElegir), un estado (ELEC), un manejador (seleccionElegir) y un botón principal (botonElegir). Lo desmarcado sigue pendiente;
  * quien guarda queda en el Historial del viaje y la acción de LogxIA que trajo los datos se cierra cuando ya no le queda ninguno. */
 const ELEC = {};   // id de la tarjeta → {tipo, keys, vistas: Set de claves ya mostradas, sin: Set de claves sin marcar}
-const estadoElec = id => ELEC[id] || (ELEC[id] = {tipo: '', keys: null, vistas: new Set(), sin: new Set()});
+const estadoElec = id => ELEC[id] || (ELEC[id] = {tipo: '', keys: null, vistas: new Set(), sin: new Set(), tocadas: new Set()});
 const marcadasElegir = id => { const E = estadoElec(id); return (E.keys || []).filter(k => !E.sin.has(k)); };
 const textoGuardar = n => n ? `Guardar ${n} ${n === 1 ? 'seleccionado' : 'seleccionados'}` : 'Marque al menos uno';
 // los textos de los dos botones, según la tarjeta (el segundo solo existe en datos y en no coincide)
@@ -11175,10 +11330,13 @@ const textoElegirNo = (E, n) => E.tipo === 'choque' ? (n ? `Dejar lo del viaje (
 const selElegir = (atributo, id) => document.querySelectorAll(`[${atributo}="${String(id).replace(/"/g, '\\"')}"]`);
 
 // unidades: [{key, viaje, nombre, campos: [[dato, hoy (null = no existe), lo que llegó (HTML ya escapado)]]}]. conViaje: columna con el viaje
-// (programación); en las tarjetas de un viaje no hace falta. porDefecto: 'todas' marcadas o 'ninguna' (lo nuevo que aparezca también).
+// (programación); en las tarjetas de un viaje no hace falta. porDefecto: 'todas' marcadas o 'ninguna' (lo nuevo que aparezca también);
+// {sin: [keys]} = todas menos esas (9-dic: la programación marca solo lo que la acción propone).
 function tablaElegir(id, unidades, conViaje, tipo, porDefecto){
   const E = estadoElec(id); E.tipo = tipo; E.keys = unidades.map(u => u.key);
   if (porDefecto === 'ninguna') E.keys.forEach(k => { if (!E.vistas.has(k)) E.sin.add(k); });
+  // {sin}: lo que la persona no tocó sigue la regla de ahora (una fila que dejó de ser propuesta se desmarca; la que pasó a serlo se marca)
+  else if (porDefecto && Array.isArray(porDefecto.sin)) E.keys.forEach(k => { if (E.tocadas.has(k)) return; if (porDefecto.sin.includes(k)) E.sin.add(k); else E.sin.delete(k); });
   E.keys.forEach(k => E.vistas.add(k));
   const marcada = u => !E.sin.has(u.key), nMarc = unidades.filter(marcada).length;
   const cab = `<tr><th><input type="checkbox" data-eltodos="${esc(id)}"${nMarc === unidades.length ? ' checked' : ''} title="Marcar o desmarcar todos" aria-label="Todos"></th>${conViaje ? '<th>Viaje</th>' : ''}<th>Dato</th><th>Hoy en el viaje</th><th>Lo que llegó</th></tr>`;
@@ -11194,6 +11352,7 @@ const botonElegirNo = id => { const E = estadoElec(id), n = marcadasElegir(id).l
 // una casilla cambió: se recuerda y se actualizan las casillas y los botones sin repintar la Bandeja
 function seleccionElegir(el){
   const id = el.dataset.eltodos || el.dataset.el, E = estadoElec(id);
+  (el.dataset.eltodos ? E.keys : [el.dataset.u]).forEach(k => E.tocadas.add(k));   // lo que la persona marca o desmarca ya no lo cambia la regla
   if (el.dataset.eltodos) E.sin = el.checked ? new Set() : new Set(E.keys);
   else if (el.checked) E.sin.delete(el.dataset.u); else E.sin.add(el.dataset.u);
   refrescarElegir(id);
