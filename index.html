@@ -2049,6 +2049,27 @@ const hijosDe = v => viajes.filter(x => x.padre === v.id && situacion(x) !== 'Ca
 // subviaje IMPO (6-nov): el contenedor se VACIÓ en la bodega de paso (ej. Agecolda) y el urbano lleva solo el producto; el vacío
 // vuelve desde allí, aun antes del urbano. Sin marcar ("Lleno" o vacío) = guardado completo, temporal, y viaja en el urbano.
 const vaciadoSub = s => !!s && /^vaciad/i.test(String(s.contenedorSub || '').trim());
+// 10-dic-2026 (el usuario: «el vehículo no se muestra donde quedó... está en una bodega de paso» y «crear una acción para los contenedores
+// en bodegas de paso de ubicarlo y a diario confirmar que allí está»): el subviaje cuyo CONTENEDOR espera el urbano en una bodega de paso.
+// Vigente, con bodega, descargado allí (o el viaje ya dice «En bodega de paso») y sin el urbano hecho. En IMPO con el contenedor vaciado no
+// cuenta: allí queda el producto y el vacío sigue su camino. Una sola regla: la usan Tráfico (la parada) y la Bandeja (la confirmación diaria).
+// Revisión (10-dic): (a) si el destino del urbano ya está hecho (EXPO: Puerto; IMPO: Bodega, p. ej. la entrega en puerto confirmada por tirilla) el
+// contenedor ya no está en la bodega de paso; (b) en IMPO basta un subviaje vaciado para que no cuente (como planParadas, que quita la Bodega);
+// (c) «En bodega de paso» del viaje sale del PRIMER subviaje (etapaOperacion): sin su descargue confirmado, solo ese primero cuenta.
+// Desde aquí el camión ya no es de este viaje: viajeActivoDePlaca lo suelta para su trabajo siguiente (y deja de salir en la ronda «¿Dónde va?»).
+function subEnBodegaPaso(v){
+  if (!v || v.padre) return null;
+  const H = hijosDe(v); if (!H.length || (v.operacion === 'IMPO' && H.some(vaciadoSub))) return null;
+  const meta = v.operacion === 'IMPO' ? 'Bodega' : 'Puerto'; if (!paradas(v).some(p => p[0] === meta && !p[2])) return null;
+  if (v.operacion === 'EXPO' && v.tirillaEntrega) return null;   // la tirilla de entrega (aun sin fecha) dice entregado en puerto, como etapaOperacion
+  return H.find(s => vigente(s) && s.patioSub && !cumplido(s, 'fechaUrbano') && (cumplido(s, 'fechaDescargueSub') || (v.estado === 'En bodega de paso' && H[0] === s))) || null;
+}
+// el camión del viaje ya se fue: el contenedor quedó en la bodega de paso. Salvo que ese MISMO camión haga el urbano y ya sea el día (o pasó):
+// entonces vuelve a ser el camión del viaje (sus llegadas al puerto o a la bodega son de este viaje). Lo usan viajeActivoDePlaca, el GPS del
+// viaje (lean.js gpsDeViaje), la ronda «¿Dónde va?» (turno.js enSeguimiento, Reportes.gs avisarRondaSinAtender_) y Tráfico (revisión 10-dic)
+// (3.ª revisión: se mira CADA subviaje pendiente, no solo el primero: con dos subviajes, el del camión del viaje puede ser el segundo)
+const urbanoDelCamion = (v, s) => vigente(s) && !cumplido(s, 'fechaUrbano') && !!s.placa && placaNorm(s.placa) === placaNorm(v.placa) && !!s.fechaUrbano && diffDias(s.fechaUrbano) <= 0;
+function sueltaCamion(v){ return !!subEnBodegaPaso(v) && !hijosDe(v).some(s => urbanoDelCamion(v, s)); }
 // transporte finalizado: EXPO pasó la parada Puerto; IMPO cumplió todas las paradas (vacío devuelto, con el urbano si hay subviaje)
 // transporte finalizado = tiene la fecha de fin (EXPO entrega en puerto, IMPO devolución del vacío) y no queda un urbano pendiente.
 // Basta esa fecha aunque falten fechas anteriores (esas salen como pendientes de operaciones); el Estado escrito a mano no cuenta.
@@ -2090,7 +2111,9 @@ function sinActualizar(v){
   if (v.operacion === 'EXPO' && !v.fechaEntregaPuerto && !v.tirillaEntrega) {
     if (v.citaIngreso && v.citaIngreso < HOY) S.push({sev: 'Alta', fecha: v.citaIngreso, msg: `la cita de ingreso a puerto era el ${fd(v.citaIngreso)} y no hay entrega registrada`,
       porque: `Si el contenedor entró, faltan la fecha de entrega y la tirilla; si no, hay que reprogramar la cita${v.cierreDoc ? ' antes del cierre documental del ' + fd(v.cierreDoc) : ''}`});
-    else if (!(v.citaIngreso && v.citaIngreso >= HOY) && v.fechaCargue && v.fechaCargue <= HOY) {
+    // 10-dic (3.ª revisión de la bodega de paso): con el contenedor esperando el urbano en una bodega de paso, «lleva N días desde el llenado»
+    // no aplica: dónde está el contenedor se confirma cada día con firma (bodegapaso.js); antes volvía a pedir la ronda y «Preguntar al conductor»
+    else if (!(v.citaIngreso && v.citaIngreso >= HOY) && v.fechaCargue && v.fechaCargue <= HOY && !subEnBodegaPaso(v)) {
       const t = TRANSITO_PUERTO[String(v.puerto||'').toUpperCase().slice(0, 3)] ?? 2, d = -diffDias(v.fechaCargue);
       if (d > t) S.push({sev: 'Media', fecha: v.fechaCargue, msg: `lleva ${d} días desde el llenado (${fd(v.fechaCargue)}) sin cita ni entrega en puerto`,
         porque: `El tránsito normal a ${v.puerto || 'puerto'} es de ${t} día${t === 1 ? '' : 's'}: hay que confirmar dónde está el contenedor`});
@@ -2531,9 +2554,7 @@ const REGLAS_VALIDAR = {
   'extracosto.nombre': {clase: 'corregir', resolver: 'Cambie el nombre del extracosto por uno de la lista'},
   'contenedor.malEscrito': {clase: 'corregir', resolver: 'Escriba el contenedor en su casilla (4 letras y 7 números)'},
   'placa.malEscrito': {clase: 'corregir', resolver: 'Escriba la placa en su casilla'},
-  'sub.vehiculo': {clase: 'falta', resolver: 'Asigne el vehículo del urbano en el subviaje'},
-  'sub.destino': {clase: 'falta', resolver: 'Ponga la bodega final en el subviaje'},
-  'sub.fechaUrbano': {clase: 'falta', resolver: 'Ponga la fecha del urbano en el subviaje'},
+  'sub.urbano': {clase: 'falta', resolver: 'Programe el urbano en el subviaje: vehículo, bodega final y fecha (lo que falte)'},   // 10-dic: antes sub.vehiculo, sub.destino y sub.fechaUrbano
   'tirillaEntrega.cerrado': {clase: 'falta', resolver: 'Suba la tirilla de entrega en puerto'},
   'tirillaDevolucion.cerrado': {clase: 'falta', resolver: 'Suba la tirilla de devolución del vacío'},
   'status.invalido': {clase: 'corregir', resolver: 'Ponga el STATUS en Abierto, Cerrado o Cancelado'},
@@ -2649,10 +2670,12 @@ function hallazgos(v){
   if (v.padre) {
     // subviaje (regla 4, igual que el reporte por correo): vehículo, destino final y fecha del urbano mientras esté abierto
     if (!['Cerrado','Cancelado'].includes(situacion(v))) {
-      const p = `${vaciadoSub(v) ? 'El producto (contenedor vaciado)' : 'El contenedor'} está en la bodega de paso${v.patioSub ? ' ' + v.patioSub : ''}: falta programar el urbano al destino final`;
-      if (!v.placa) add('sub.vehiculo', 'Media','Placa','Subviaje sin vehículo asignado', 'Error', p);
-      if (!v.bodega || v.bodega === v.patioSub) add('sub.destino', 'Media','Bodega','Subviaje sin destino final', 'Error', p);
-      if (!v.fechaUrbano) add('sub.fechaUrbano', 'Media','Fecha urbano','Subviaje sin fecha del urbano', 'Error', p);
+      // 10-dic (el usuario: «aparece esta acción y creo que se repite 3 veces»; «Sí, júntalas»): una sola fila con lo que falta del urbano
+      // (antes, una fila por dato con la misma explicación). La casilla que abre «Completar» es la del primer dato que falta, con el nombre que tiene en el formulario del subviaje
+      // (viaje.js CAMPOS_SUB: «Placa», «Destino final», «Fecha urbano (entrega final)»; revisión: con «Bodega» no la encontraba).
+      const p = `${vaciadoSub(v) ? 'El producto (contenedor vaciado)' : 'El contenedor'} está en la bodega de paso${v.patioSub ? ' ' + v.patioSub : ''}: hay que programar el urbano al destino final`;
+      const F = [[!v.placa, 'vehículo', 'Placa'], [!v.bodega || v.bodega === v.patioSub, 'destino final', 'Destino final'], [!v.fechaUrbano, 'fecha', 'Fecha urbano']].filter(x => x[0]);
+      if (F.length) add('sub.urbano', 'Media', F[0][2], `Subviaje sin programar el urbano · falta: ${F.map(x => x[1]).join(', ').replace(/, ([^,]*)$/, ' y $1')}`, 'Error', p);
     }
     return e;
   }
@@ -3267,7 +3290,8 @@ function viajeActivoDePlaca(placa, lista){
   // 11-nov (2.ª auditoría): primero el viaje que YA arrancó. Con el camión en carretera hace 4 días y otro viaje asignado para
   // mañana, ganaba el de mañana (fecha más cercana) y el viaje real se quedaba sin aviso de llegada ni plan de ruta.
   const sinArrancar = v => ['Sin asignar', 'Asignado'].includes(v.estado) ? 1 : 0;
-  return !pl ? null : (lista || []).filter(v => !v.padre && placaNorm(v.placa) === pl && !['Cerrado', 'Cancelado'].includes(situacion(v)) && v.estado !== 'Cancelado' && !terminoTransporte(v))
+  // 10-dic (revisión): el viaje cuyo contenedor quedó en una bodega de paso ya soltó el camión (sueltaCamion): no le gana a su trabajo siguiente
+  return !pl ? null : (lista || []).filter(v => !v.padre && placaNorm(v.placa) === pl && !['Cerrado', 'Cancelado'].includes(situacion(v)) && v.estado !== 'Cancelado' && !terminoTransporte(v) && !sueltaCamion(v))
     .sort((a, b) => sinArrancar(a) - sinArrancar(b) || Math.abs(diffDias(ref(a))) - Math.abs(diffDias(ref(b))) || String(a.id).localeCompare(String(b.id)))[0] || null;
 }
 // g = {lat, lng, fecha} (window.GPS). → null | {tipo: 'llegada'|'cerca'|'en', lugar, km, parada, texto}
@@ -5104,7 +5128,9 @@ function pulsoViaje(v){
     app: c ? `📱 Conductor: ${c.paso}${c.fecha ? ' · ' + haceTxt(c.fecha) : ''}` : '',
     porque: sin ? sin.porque : ''};
 }
-const enSeguimiento = V => V.filter(v => v.placa && !fueraDeRuta(v) && primerEvento(v) && diffDias(primerEvento(v)) <= 1);
+// 10-dic (revisión): el viaje con el contenedor en una bodega de paso no va en la ronda «¿Dónde va?»: el camión ya se fue y el contenedor se
+// confirma una vez al día, con firma (bodegapaso.js); antes la misma tarjeta pedía las dos cosas y la ronda quedaba vencida
+const enSeguimiento = V => V.filter(v => v.placa && !fueraDeRuta(v) && primerEvento(v) && diffDias(primerEvento(v)) <= 1 && !sueltaCamion(v));
 // 10-nov · dos frentes: el vehículo del subviaje también se sigue en la ronda, por su cuenta, cuando su urbano es mañana (el de
 // hoy o de antes ya sale como "¿Pasó?"). Antes solo se preguntaba por el vehículo del viaje principal.
 const urbanoEnSeguimiento = s => !!s.padre && !!s.placa && !!cumplido(s, 'fechaDescargueSub') && !cumplido(s, 'fechaUrbano') && !!s.fechaUrbano && diffDias(s.fechaUrbano) === 1;
@@ -5700,6 +5726,9 @@ function dondeVaGps(g){
 }
 function gpsDeViaje(v){
   if (window.MODO_CLIENTE) return null;
+  // 10-dic (revisión): con el contenedor en una bodega de paso el camión ya se fue: su GPS no es de este viaje (sin pin en la Torre de Control
+  // ni avisos de llegada en la Bandeja). Tráfico muestra igual el último punto del camión, rotulado así (trafico.js viejoTf)
+  if (!v.padre && sueltaCamion(v)) return null;
   const pl = String(v.placa || '').toUpperCase().replace(/[^A-Z0-9]/g, ''), g = pl && (window.GPS || []).find(x => x.placa === pl);
   if (!g) return null;
   if ((g.fecha && isNaN(new Date(g.fecha))) || (g.zonaDesde && isNaN(new Date(g.zonaDesde)))) return null;   // fecha rara del GPS: sin letrero, pero el tablero no se cae
@@ -5926,8 +5955,10 @@ const horaTf = ms => { const f = fechaLocal(new Date(ms).toISOString()), H = Num
 function vehiculosTrafico(){
   const G = window.GPS || [], porPlaca = new Map();
   viajes.filter(v => !v.padre && v.placa && !['Cerrado', 'Cancelado'].includes(situacion(v)) && !fueraDeRuta(v)).forEach(v => {   // fueraDeRuta: la misma regla del seguimiento (una IMPO con el vacío devuelto ya soltó su vehículo, aunque falte el urbano)
-    const pl = placaNorm(v.placa), activo = viajeActivoDePlaca(v.placa, viajes); if (activo !== v) return;
-    const g = G.find(x => x.placa === pl) || null, enRuta = !['Sin asignar', 'Asignado'].includes(v.estado);
+    // 10-dic (revisión): el viaje con el contenedor en una bodega de paso ya soltó el camión (viajeActivoDePlaca no lo toma): va con su propia
+    // tarjeta (clave bp|viaje) y el camión sigue en la tarjeta de su trabajo siguiente
+    const bpS = subEnBodegaPaso(v), placa = placaNorm(v.placa), pl = bpS ? 'bp|' + v.id : placa, activo = bpS ? v : viajeActivoDePlaca(v.placa, viajes); if (activo !== v) return;
+    const g = G.find(x => x.placa === placa) || null, enRuta = !['Sin asignar', 'Asignado'].includes(v.estado);
     if (!g && !enRuta) return;   // asignado para después y sin GPS: todavía no es tráfico
     // el plan de ruta y la llegada estimada solo cuando el vehículo ya va por carretera hacia el destino de la ruta (EXPO: cargado,
     // rumbo al puerto; IMPO: con el contenedor, rumbo a la bodega). Antes de eso el estimado no dice nada cierto.
@@ -5937,12 +5968,19 @@ function vehiculosTrafico(){
     // con el tramo de carretera ya hecho (entregado en puerto o en bodega) no hay plan que mostrar.
     const sal = salidaDe(v), est = estadoTrafico(v, g, 0, sal), F = planParadas(v, g, 0, sal), gv = gpsDeViaje(v), fresco = !!g && !['sinGps', 'sinSenal'].includes((est.alertas[0] || {}).tipo);
     const despues = paradas(v).some(p => ['Puerto', 'Bodega'].includes(p[0]) && p[2]), llego = enCarretera && !!gv && !!gv.al && gv.al.tipo === 'llegada';
+    const ebp = enBodegaPasoTf(v, F);   // el contenedor espera el urbano en una bodega de paso: nada de la tarjeta sale del camión
+    // g: null (revisión 10-dic): el punto vivo del camión no es del contenedor; sin él la tarjeta no pinta el camión en el mapa ni lo cuenta
+    // «con GPS» (el camión ya sale con su trabajo siguiente). gUlt: solo para el renglón «Dónde está el camión (ya dejó el contenedor)»
+    if (ebp) return porPlaca.set(pl, {v, g: null, gUlt: g, enRuta, est: ebp.est, sal, F: ebp.F, enCarretera: false, despues, llego: false, plan: null, gv: null, bp: ebp.bp});
     porPlaca.set(pl, {v, g, enRuta, est, sal, F, enCarretera, despues, llego, plan: fresco && enCarretera && !llego ? planDeRuta(v, g, 0, sal) : null, gv});
   });
   // 11-nov (decisión del usuario: "vigilarlos igual"): el vehículo del subviaje (urbano de la bodega de paso al destino final) también
   // se vigila: con GPS, o desde el día de su urbano. Sin plan de ruta (es un trayecto dentro de la ciudad). Si la placa ya está en
   // un viaje principal en ruta, manda ese.
-  viajes.filter(s => s.padre && s.placa && vigente(s) && !esPrueba(s) && !cumplido(s, 'fechaUrbano')).forEach(s => { const pl = placaNorm(s.placa); if (porPlaca.has(pl)) return;
+  // 10-dic (revisión): el mismo camión que dejó el contenedor y hará el urbano no sale antes del día del urbano (sueltaCamion): antes lo
+  // tapaba la tarjeta del viaje con su placa; ahora esa tarjeta va con la clave bp|viaje
+  const yaSuelto = s => { const p = viajes.find(x => x.id === s.padre); return !!p && placaNorm(p.placa) === placaNorm(s.placa) && porPlaca.has('bp|' + p.id) && !urbanoDelCamion(p, s); };
+  viajes.filter(s => s.padre && s.placa && vigente(s) && !esPrueba(s) && !cumplido(s, 'fechaUrbano')).forEach(s => { const pl = placaNorm(s.placa); if (porPlaca.has(pl) || yaSuelto(s)) return;
     const g = G.find(x => x.placa === pl) || null; if (!g && !(fechaPaso(s, 'fechaUrbano') && fechaPaso(s, 'fechaUrbano') <= HOY)) return;
     porPlaca.set(pl, {v: s, g, enRuta: true, est: estadoTrafico(s, g), sal: null, F: [], enCarretera: false, despues: true, llego: false, plan: null, gv: gpsDeViaje(s), sub: true}); });
   // 11-nov ("visualmente debe ser rápido identificar y alarma... solo hay que intervenir lo que se vea en rojo, que no ha tocado la
@@ -5973,32 +6011,69 @@ const TF_ABIERTOS = new Set(), TF_FILAS = new Set();
 // (escalaKm) y la MISMA para todos los viajes: la línea de un viaje a Cartagena es más larga que la de uno a Buenaventura, y un
 // urbano de pocos km es corto. Los nombres que quedan muy juntos se alternan arriba y abajo.
 const escalaKm = km => Math.log1p(Math.max(0, km) / 15);
+// 10-dic (el usuario: «el vehículo no se muestra donde quedó... dice en llenado y resulta que está en una bodega de paso»; mockup aprobado:
+// «queda en Tráfico para seguimiento»): si el contenedor del viaje quedó en una bodega de paso (subviaje vigente, ya descargado allí y sin
+// el urbano hecho), la línea lleva la parada «Bodega de paso» (hecha, con su lugar y la fecha de descargue que alguien anotó) y el marcador
+// queda ahí: el camión se fue y el contenedor espera el urbano. La parada siguiente dice la fecha del urbano; sin puntos de control
+// (nadie va por carretera).
+// 10-dic (mismo pedido): con el punto del GPS de más de GPS_PIN_HORAS (lean.js gpsDeViaje ya no lo da) «Dónde» decía «—». Ahora dice el
+// último punto que mandó el GPS de la placa, con su fecha, en Google Maps: es dónde estuvo el camión, no necesariamente el contenedor
+const viejoTf = g => !!g && g.lat != null && g.lng != null && g.lat !== '' && g.lng !== '' && Number.isFinite(Number(g.lat)) && Number.isFinite(Number(g.lng))
+  && !(Number(g.lat) === 0 && Number(g.lng) === 0) && !!g.fecha && !isNaN(new Date(g.fecha));
+// debajo de la línea cabe poco: «LOGISTICAS PORTUARIAS MADRID S.A.S» → «Logisticas Portuarias Madrid» (el nombre completo va en «Etapa del viaje»)
+// (solo lo escrito TODO EN MAYÚSCULAS pasa a mayúscula inicial; lo demás queda como lo escribieron)
+const nombreCortoTf = s => { const t = String(s || '').replace(/[\s,.]+(S\.?\s?A\.?\s?S\.?|S\.?\s?A\.?|LTDA\.?)\s*$/i, '').trim();
+  return (t === t.toUpperCase() ? t.toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase()) : t).slice(0, 30); };
+// cuál es el subviaje con el contenedor en la bodega de paso: dominio.js subEnBodegaPaso (la misma regla de la confirmación diaria). Revisión
+// (10-dic): en una IMPO con el contenedor VACIADO el urbano lleva solo el producto y el camión sigue a devolver el vacío: ahí no aplica.
+// Revisión (10-dic): con el contenedor en la bodega de paso, TODA la tarjeta (no solo la línea) deja de usar el GPS del camión, que ya se
+// fue (y puede ir en otro trabajo): sin plan de ruta, sin hora estimada al puerto, sin puntos de control, sin alertas de detención. Las
+// paradas antes del destino del urbano (EXPO: Puerto; IMPO: Bodega) cuentan como hechas: el contenedor ya pasó por ellas aunque falte
+// confirmar alguna fecha (el reporte: «dice en llenado»). El aviso es del contenedor: ámbar con la fecha del urbano; rojo si esa fecha
+// pasó sin hacerse. → {bp, F, est} o null
+function enBodegaPasoTf(v, F){
+  const bp = subEnBodegaPaso(v); if (!bp) return null;
+  const k = F.findIndex(f => f.parada === (v.operacion === 'IMPO' ? 'Bodega' : 'Puerto') && !f.hecho); if (k < 0) return null;
+  const F2 = F.map((f, i) => i < k ? {...f, hecho: true} : {...f, km: null, llega: null, inicio: null, fin: null, aqui: false, sig: false, desdeGps: false, estado: '', retraso: ''});
+  const fu = fechaPaso(bp, 'fechaUrbano'), donde = nombreCortoTf(bp.patioSub);
+  const al = fu && fu < HOY ? {nivel: 'alta', tipo: 'urbanoTarde', texto: `Urbano del ${fd(fu)} sin hacer: el contenedor sigue en ${donde}`}
+    : {nivel: 'media', tipo: 'bodegaPaso', texto: `Contenedor en ${donde}: urbano ${fu ? fd(fu) : 'sin fecha'}`};
+  return {bp, F: F2, est: {movimiento: 'El camión ya dejó el contenedor', min: 0, alertas: [al]}};
+}
 function geomTf(x){
   const v = x.v, zc = f => { const z = f.zona ? GEOZONAS.find(q => q[0] === f.zona) : geozonasDe(f.lugar)[0]; return z ? [z[1], z[2]] : null; };
-  const N = [], g = x.g, fresco = !!g && g.lat != null && !!g.fecha && (Date.now() - new Date(g.fecha)) / 60e3 <= TRAFICO.sinSenalMin;
+  let bp = null;
+  const N = [], g = x.g, fresco =!!g && g.lat != null && !!g.fecha && (Date.now() - new Date(g.fecha)) / 60e3 <= TRAFICO.sinSenalMin;
   if (x.sub) {
     const o = geozonasDe(v.patioSub)[0], d = geozonasDe(v.bodega && v.bodega !== v.patioSub ? v.bodega : v.destino)[0];
     N.push({nombre: 'Bodega de paso', det: v.patioSub || '', listo: true, coord: o ? [o[1], o[2]] : null});
     N.push({nombre: 'Urbano', det: v.fechaUrbano ? fd(v.fechaUrbano) : 'sin fecha', listo: !!cumplido(v, 'fechaUrbano'), coord: d ? [d[1], d[2]] : null, km: fresco && d ? Math.round(kmVia(Number(g.lat), Number(g.lng), d[1], d[2])) : null});
   } else {
-    const R = rutaDeViaje(v), plan = x.plan;
+    const R = rutaDeViaje(v), plan = x.plan; bp = x.bp || null;   // vehiculosTrafico (enBodegaPasoTf): las paradas antes del destino del urbano ya vienen hechas
+    let puesta = false;
     x.F.forEach(f => {
-      if (!f.hecho && R && ['Puerto', 'Bodega'].includes(f.parada)) R.puntos.slice(1, -1).forEach(p => { const q = plan && plan.puntos.find(y => y.nombre === p[0]);
+      if (bp && !f.hecho && !puesta) { const z = geozonasDe(bp.patioSub)[0]; puesta = true;
+        N.push({bpNodo: true, nombre: 'Bodega de paso', det: nombreCortoTf(bp.patioSub) + (bp.fechaDescargueSub ? ' · ' + fd(bp.fechaDescargueSub) : ''), listo: true, coord: z ? [z[1], z[2]] : null});
+        return N.push({f, nombre: f.parada, listo: f.hecho, coord: zc(f), km: null, det: 'urbano ' + (bp.fechaUrbano ? fd(bp.fechaUrbano) : 'sin fecha')}); }
+      if (!bp && !f.hecho && R && ['Puerto', 'Bodega'].includes(f.parada)) R.puntos.slice(1, -1).forEach(p => { const q = plan && plan.puntos.find(y => y.nombre === p[0]);
         N.push({c: true, nombre: p[0], listo: !!(q && q.paso), coord: [p[1], p[2]], km: q && !q.paso ? q.km : null, llega: q && !q.paso ? q.llega : null}); });
-      N.push({f, nombre: f.parada, listo: f.hecho || f.aqui, coord: zc(f), km: f.hecho ? null : f.km}); });
+      N.push({f, nombre: f.parada, listo: f.hecho || (!bp && f.aqui), coord: zc(f), km: f.hecho || bp ? null : f.km}); });
   }
+  // revisión: la bodega de paso sin geozona va a mitad de camino entre sus vecinas (con 15 km fijos por tramo, un viaje a Buenaventura
+  // se veía del largo de un urbano)
+  N.forEach((n, k) => { const a = N[k - 1] && N[k - 1].coord, b = N[k + 1] && N[k + 1].coord; if (n.bpNodo && !n.coord && a && b) n.coord = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; });
   let cum = 0;
   N.forEach((n, k) => { if (k > 0) { const a = N[k - 1].coord, b = n.coord; cum += a && b ? kmVia(a[0], a[1], b[0], b[1]) : 15; } n.cum = cum; });
   const front = N.findIndex(n => !n.listo);   // el primero que el camión todavía no alcanza
   N.forEach((n, k) => { n.fill = k > 0 && n.listo ? 100 : 0;
     if (k > 0 && k === front && n.km != null) { const seg = n.cum - N[k - 1].cum; n.fill = seg > 0 ? Math.max(3, Math.min(96, Math.round(100 * (1 - n.km / seg)))) : 0; } });
-  return {N, front, total: cum};
+  return {N, front, total: cum, bp: !!bp};
 }
 // 11-nov ("se ve muy apretado... extiéndela más a la derecha y el letrero un poco más arriba"): la línea ocupa todo el ancho (el motivo
 // pasó a la fila de arriba), los nombres de las PARADAS van debajo de la línea y los de los PUNTOS DE CONTROL arriba, en dos alturas
 // alternadas; solo el siguiente punto de control lleva su hora. El camión va sobre la línea. → {html, h} (h = alto de la línea)
 function lineaTf(x, G, maxF){
-  const {N, front} = G; let antS = -99, antC = -99, nivC = 0, hayAlt = false;
+  const {N, front, bp} = G; let antS = -99, antC = -99, nivC = 0, hayAlt = false;
   N.forEach(n => { const f = n.f;
     n.cls = n.c ? (n.listo ? 'ok' : 'pend') : n.listo ? 'ok' : f && f.estado === 'retraso' ? 'rojo' : f && f.sig ? 'ya' : 'pend';
     n.pos = maxF > 0 ? escalaKm(n.cum) / maxF * 100 : 0;
@@ -6010,7 +6085,7 @@ function lineaTf(x, G, maxF){
     const est = !f || f.hecho ? '' : f.estado === 'retraso' ? 'retrasado' : f.estado === 'atiempo' ? 'a tiempo' : '';
     const cuando = n.det != null ? n.det : f.hecho ? '✔ ' + (f.prog ? fd(f.prog) : 'hecho') : f.aqui ? 'aquí desde ' + horaTf(f.llega) : f.llega ? (f.sig ? 'llega ' : '~') + horaTf(f.inicio || f.llega) + (f.sig && f.km != null ? ` · ${f.km} km` : '') : f.prog ? 'prog. ' + fd(f.prog) : 'sin fecha';
     return `<div class="tf-n ${n.cls}${n.alt ? ' alt' : ''}" style="left:${p}%" title="${esc(f ? f.parada + ' · ' + (f.zona || f.lugar) + (f.retraso ? ' · ' + f.retraso : '') : n.nombre)}"><i class="tf-dot"></i><div class="tf-l"><b>${esc(n.nombre)}</b>${cuando ? `<small>${esc(cuando)}</small>` : ''}${est ? `<em>${est}</em>` : ''}</div></div>`; }).join('');
-  const cam = front < 0 ? '' : `<span class="tf-camion" style="left:${(front === 0 ? N[0].pos : N[front - 1].pos + N[front].fill / 100 * (N[front].pos - N[front - 1].pos)).toFixed(2)}%">${ICONOS_RUTA.camion}</span>`;   // el mismo camión de la Torre de Control (lean.js ICONOS_RUTA)
+  const cam = front < 0 ? '' : `<span class="tf-camion" style="left:${(front === 0 ? N[0].pos : N[front - 1].pos + N[front].fill / 100 * (N[front].pos - N[front - 1].pos)).toFixed(2)}%"${bp ? ' title="El contenedor está en la bodega de paso: el camión ya se fue"' : ''}>${bp ? '<span style="font-size:22px;line-height:1">📦</span>' : ICONOS_RUTA.camion}</span>`;   // el mismo camión de la Torre de Control (lean.js ICONOS_RUTA)
   return {html: segs + nodos + cam, h: hayAlt ? 188 : 138};
 }
 function filaLeanTf(x, detalle, ctx){ const v = x.v, pp = x.F.find(f => !f.hecho), nTiempo = x.F.some(f => !f.hecho && f.estado === 'atiempo');
@@ -6126,7 +6201,8 @@ function cronogramaTf(L){
       if (f.dur && f.fin) o += bar(f.inicio, f.fin, (f.parada === 'Patio' ? 'g-car' : 'g-llen') + rojo, f.parada === 'Patio' ? `Cargue ${f.dur} h` : `Llenado ${f.dur} h`,
         `${sitio(f)}: ${f.parada === 'Patio' ? 'cargue del contenedor' : 'llenado'} ${f.dur} h, de ${horaTf(f.inicio)} a ${horaTf(f.fin)}${f.retraso ? ' · ' + f.retraso : ''}`);
       else o += bar(f.llega, f.llega + 45 * 60e3, 'g-fin' + rojo, f.parada, `${sitio(f)}: llega ${horaTf(f.llega)}${f.retraso ? ' · ' + f.retraso : ''}`); });
-    if (!hay && !x.sub) o += `<span class="g-sin">${P.length ? 'sin GPS reciente: no hay hora estimada' : 'sin paradas pendientes'}</span>`;
+    if (x.bp) o += `<span class="g-sin">contenedor en bodega de paso ${esc(nombreCortoTf(x.bp.patioSub))} · urbano ${x.bp.fechaUrbano ? esc(fd(x.bp.fechaUrbano)) : 'sin fecha'}</span>`;
+    else if (!hay && !x.sub) o += `<span class="g-sin">${P.length ?'sin GPS reciente: no hay hora estimada' : 'sin paradas pendientes'}</span>`;
     if (x.sub) o += `<span class="g-sin">subviaje · urbano ${v.fechaUrbano ? esc(fd(v.fechaUrbano)) : 'sin fecha'}</span>`;
     return `<div class="g-fila ${cls}"><div class="g-id" data-tf-ir="${esc(v.id)}" title="Abrir el detalle de ${esc(v.placa)}"><i class="g-pt"></i><span class="placa">${esc(v.placa)}</span><small>${esc(String(v.conductor || 'Sin conductor').split(' ').slice(0, 2).join(' '))}</small></div>
       <div class="g-track">${noche.map(([a, b]) => dentro(a, b) ? `<span class="g-noche" style="left:${izq(a).toFixed(2)}%;width:${(Math.min(100, pos(b)) - izq(a)).toFixed(2)}%"></span>` : '').join('')}${o}<span class="g-ahora" style="left:${pos(ya).toFixed(2)}%"></span></div></div>`; };
@@ -6175,7 +6251,7 @@ function mapaTf(L){
   const vis = pos.filter(o => dentro(o.lat, o.lng)).sort((a, b) => (b.x.rojo - a.x.rojo) || (b.x.ambar - a.x.ambar)).map(o => { const [x, y] = xy(o.lat, o.lng), c = C.find(([dx, dy]) => libre(x + dx, y + dy)) || [0, 0];
     puestos.push([x + c[0], y + c[1]]); return {...o, px: x + c[0], py: y + c[1]}; });
   const fuera = pos.filter(o => !dentro(o.lat, o.lng));
-  const lineas = vis.map(o => { const pp = sig(o.x), z = pp && pp.zona ? GEOZONAS.find(q => q[0] === pp.zona) : null; if (!z) return '';
+  const lineas = vis.map(o => { const pp = sig(o.x), z = pp && pp.zona && !o.x.bp ? GEOZONAS.find(q => q[0] === pp.zona) : null; if (!z) return '';   // con el contenedor en bodega de paso el camión no va al puerto
     const [zx, zy] = xy(z[1], z[2]); return `<line class="tm-ir${pp.estado === 'retraso' ? ' rojo' : ''}" x1="${f1(o.px)}" y1="${f1(o.py)}" x2="${f1(zx)}" y2="${f1(zy)}"/>`; }).join('');
   const puntos = vis.map(o => { const x = o.x, c = sinSenal(x) ? 'sinsenal' : cls(x), pp = sig(x);
     return `<g class="tm-v ${c}" data-tf-ir="${esc(x.v.id)}"><title>${esc(x.v.placa + ' · ' + (x.rojo ? x.motivos[0] : x.ambar ? x.aviso : 'va bien') + (pp ? ' · próxima: ' + pp.parada + ' ' + (pp.zona || pp.lugar) : ''))}</title>
@@ -6185,13 +6261,15 @@ function mapaTf(L){
   const tarjeta = x => { const pp = sig(x), g = x.g, edad = g && g.fecha && !isNaN(new Date(g.fecha)) ? haceCuanto(fechaLocal(g.fecha)) : '';
     return `<div class="tm-card ${cls(x)}" data-tf-ir="${esc(x.v.id)}"><div class="tm-ch"><b>${esc(x.v.placa)}</b><span class="sub">${esc(String(x.v.conductor || 'Sin conductor').split(' ').slice(0, 2).join(' '))} · ${esc(x.v.operacion)} ${esc(x.v.pais || x.v.bodega || '')}</span></div>
       <div class="tm-cm">${x.rojo ? '⛔ ' + esc(x.motivos[0]) + (x.motivos.length > 1 ? ` <span class="sub">(+${x.motivos.length - 1} más)</span>` : '') : '⚠ ' + esc(x.aviso)}</div>
-      <small>${pp ? `Va a ${esc(pp.parada)} · ${esc(pp.zona || pp.lugar)}${pp.llega && !pp.aqui ? ' · llega ' + esc(horaTf(pp.llega)) : ''}` : ''}${edad ? ` · punto de ${esc(edad)}` : g ? '' : ' · sin GPS'}</small></div>`; };
-  const rojos = L.filter(x => x.rojo), ambar = L.filter(x => x.ambar), bien = L.filter(x => !x.rojo && !x.ambar), sinPos = L.filter(x => !pos.some(o => o.x === x));
+      <small>${x.bp ? `📦 El contenedor está en ${esc(nombreCortoTf(x.bp.patioSub))}: el camión ya se fue` : pp ? `Va a ${esc(pp.parada)} · ${esc(pp.zona || pp.lugar)}${pp.llega && !pp.aqui ? ' · llega ' + esc(horaTf(pp.llega)) : ''}` : ''}${x.bp ? '' : edad ? ` · punto de ${esc(edad)}` : g ? '' : ' · sin GPS'}</small></div>`; };
+  // revisión 10-dic: el contenedor en una bodega de paso no tiene punto (el GPS es del camión, que ya se fue): va aparte, no como «No tienen GPS»
+  const rojos = L.filter(x => x.rojo), ambar = L.filter(x => x.ambar), bien = L.filter(x => !x.rojo && !x.ambar), enBp = L.filter(x => x.bp), sinPos = L.filter(x => !x.bp && !pos.some(o => o.x === x));
   const chip = x => `<span class="tm-chip ${cls(x)}" data-tf-ir="${esc(x.v.id)}">${esc(x.v.placa)}</span>`;
   const panel = `<div class="tm-lado">
     <div class="tm-sec rojo"><h4>⛔ Atender ahora · ${rojos.length}</h4>${rojos.length ? rojos.map(tarjeta).join('') : '<p class="sub">Ninguno en rojo.</p>'}</div>
     ${ambar.length ? `<div class="tm-sec ambar"><h4>⚠ Avisos · ${ambar.length}</h4>${ambar.map(tarjeta).join('')}</div>` : ''}
     <div class="tm-sec"><h4>✔ Van bien · ${bien.length}</h4>${bien.map(chip).join('') || '<p class="sub">—</p>'}</div>
+    ${enBp.length ? `<div class="tm-sec"><h4>📦 Contenedores en bodega de paso · ${enBp.length}</h4><p class="sub">El camión ya los dejó: no tienen punto en el mapa.</p>${enBp.map(chip).join('')}</div>` : ''}
     ${sinPos.length ? `<div class="tm-sec"><h4>Sin ubicación en el mapa · ${sinPos.length}</h4><p class="sub">No tienen GPS: no se inventa su posición.</p>${sinPos.map(chip).join('')}</div>` : ''}
     ${fuera.length ? `<div class="tm-sec"><h4>Fuera de este encuadre · ${fuera.length}</h4>${fuera.map(o => chip(o.x)).join('')}</div>` : ''}</div>`;
   return `<div class="tm"><div class="tm-mapa"><div class="tm-ctl"><button type="button" class="${vista === 'cali' ? 'on' : ''}" data-tf-mapa="cali">Cali</button><button type="button" class="${vista === 'valle' ? 'on' : ''}" data-tf-mapa="valle">Cali – Buenaventura</button><button type="button" class="${vista === 'col' ? 'on' : ''}" data-tf-mapa="col">Colombia</button>
@@ -6230,22 +6308,24 @@ function renderTrafico(){
     + (rojoOtras ? ` · <b style="color:var(--bad)">${rojoOtras} en rojo en otras operaciones</b>` : '');
   const conGps = L.filter(x => x.g).length;
   const G = new Map(L.map(x => [x, geomTf(x)])), maxF = Math.max(0.5, ...[...G.values()].map(g => escalaKm(g.total)));   // misma escala de km para todas las líneas
-  const fila = x => { const {v, g, est, plan, gv} = x, sig = plan && plan.puntos.find(p => !p.paso);
+  const fila = x => { const {v, est, plan, gv} = x, g = x.g || x.gUlt || null, sig = plan && plan.puntos.find(p => !p.paso);
     return `<div class="tf-card${est.alertas.some(a => a.nivel === 'alta') ? ' alta' : est.alertas.length ? ' media' : ''}">
       <div class="tf-cab"><span class="placa">${esc(v.placa)}</span><b>${esc(v.conductor || 'Sin conductor')}</b>${telTarjeta(v)}
         <span class="sub">${x.sub ? esc(nombreSub(v)) + ' · ' : ''}${esc(v.operacion)} ${esc(v.pais || v.bodega || '')} · ${esc(refCorta(v) || v.id)}</span>
         <button type="button" class="link" onclick="abrir('${esc(v.id)}')">Abrir viaje</button></div>
       ${est.alertas.map(a => `<div class="tf-al ${a.nivel}">${a.nivel === 'alta' ? '⛔' : '⚠'} ${esc(a.texto)}</div>`).join('')}
+      ${x.bp ? (u => `<div class="tf-ubic">📦 ${u.html} · ${u.c ? `<b style="color:var(--ok)">✔ ${esc(confirmadoTxt(u.c))}</b>` : '<b style="color:var(--warn)">sin confirmar hoy</b>'}
+        <button type="button" class="link" onclick="abrirUbicacion('${esc(x.bp.id)}')" title="Pregunta si usted verificó hoy dónde está, cómo y su nombre; ahí mismo se corrige el lugar">${u.c ? 'Corregir el lugar' : 'Confirmar dónde está'}</button></div>`)(lineaUbicacion(v, x.bp)) : ''}
       ${(pp => pp && !pp.aqui && avisoRecibo(pp, pp.llega) ? `<div class="tf-al media">⚠ Llegaría a ${esc(pp.zona || pp.lugar)} ${esc(horaTf(pp.llega))}, ${esc(avisoRecibo(pp, pp.llega))}</div>` : '')(proximaTf(x))}
       <div class="tf-datos">
-        <div><span class="sub">Dónde</span><b>${gv ? `<a href="${esc(gv.url)}" target="_blank" rel="noopener">📍 ${esc(gv.al ? gv.al.texto : (gv.donde || 'Ver en el mapa'))}</a>` : '—'}</b>
-          <span class="sub">${g && g.fecha && !isNaN(new Date(g.fecha)) ? 'punto de ' + esc(haceCuanto(fechaLocal(g.fecha))) : 'sin GPS'}</span></div>
-        <div><span class="sub">Estado</span><b>${esc(est.movimiento)}</b><span class="sub">${est.min ? esc(duracionTxt(est.min)) : g && Number(g.velocidad) >= 3 ? Math.round(g.velocidad) + ' km/h' : ''}</span></div>
+        <div><span class="sub">${x.bp ? 'Dónde está el camión (ya dejó el contenedor)' : 'Dónde'}</span><b>${gv ?`<a href="${esc(gv.url)}" target="_blank" rel="noopener">📍 ${esc(gv.al ? gv.al.texto : (gv.donde || 'Ver en el mapa'))}</a>` : viejoTf(g) ? `<a href="https://www.google.com/maps?q=${Number(g.lat)},${Number(g.lng)}" target="_blank" rel="noopener" title="El último punto que mandó el GPS de esta placa: puede que ya no esté ahí">📍 Último punto del GPS: ${esc(dondeVaGps(g))}</a>` : '—'}</b>
+          <span class="sub">${g && g.fecha && !isNaN(new Date(g.fecha)) ? 'punto de ' + esc(haceCuanto(fechaLocal(g.fecha))) + (!gv && viejoTf(g) ? (Number(g.velocidad) >= 3 ? ` · iba a ${Math.round(g.velocidad)} km/h` : ' · detenido') : '') : 'sin GPS'}</span></div>
+        <div><span class="sub">Estado</span><b>${esc(est.movimiento)}</b><span class="sub">${x.bp ? '' : est.min ? esc(duracionTxt(est.min)) : g && Number(g.velocidad) >= 3 ?Math.round(g.velocidad) + ' km/h' : ''}</span></div>
         <div><span class="sub">Etapa del viaje</span><b>${esc((x.sub ? `Producto en ${v.patioSub || 'bodega de paso'}, urbano a ${v.bodega && v.bodega !== v.patioSub ? v.bodega : 'el destino'}${v.fechaUrbano ? ' · ' + fd(v.fechaUrbano) : ' · sin fecha'}` : pulsoViaje(v).donde) || v.estado || '—')}</b><span class="sub">último paso confirmado: ${esc(v.estado || '—')}${plan ? ' · ' + esc(plan.de + ' → ' + plan.a) : ''}</span></div>
         <div><span class="sub">Próxima parada</span>${(pp => !pp ? '<b>—</b>' : `<b>${esc(pp.parada)} · ${esc(pp.zona || pp.lugar)}</b>
           <span class="sub">${pp.aqui || x.llego ? 'ya llegó' : plan && !plan.puntos[plan.puntos.length - 1].paso ? `llega ${esc(horaTf(plan.llega))} · faltan ${plan.km} km` : pp.llega ? `llega ${esc(horaTf(pp.llega))} · a ${pp.km} km${reciboTf(pp, pp.llega) ? ' · ⚠ lo reciben ' + esc(horaTf(reciboTf(pp, pp.llega))) : ''}` : pp.prog ? 'programado ' + esc(fd(pp.prog)) : 'sin fecha'}${pp.zona ? '' : ' · ⚠ sin coordenadas'}</span>`)(proximaTf(x))}</div>
       </div>
-      ${x.sub ? '' : salidaHtml(x)}
+      ${x.sub || x.bp ? '' : salidaHtml(x)}
       ${planViajeHtml(x)}
       ${plan ? `<div class="tf-ruta">${plan.puntos.map(p => `<span class="tf-p${p.paso ? ' ok' : p === sig ? ' ya' : ''}" title="${p.paso ? 'Ya pasó' : 'Estimado: ' + esc(horaTf(p.llega)) + ' · a ' + p.km + ' km'}"><i></i>${esc(p.nombre)}${!p.paso ? `<small>${esc(horaTf(p.llega))}</small>` : ''}</span>`).join('')}</div>` : ''}
     </div>`; };
@@ -7065,7 +7145,9 @@ function pintarForm(v){
     (v.padre ? CAMPOS_SUB.map(([t, cs]) => grupo(t, v.operacion === 'IMPO' ? cs : cs.filter(c => c[0] !== 'contenedorSub'))).join('') : grupo('Viaje', esNacional(v) ? CAMPOS_VIAJE.filter(c => !['booking','do','contenedor','unidad','fwd'].includes(c[0])) : CAMPOS_VIAJE) + CAMPOS_ETAPA[v.operacion].map(([t, cs]) => grupo(t, cs)).join('') + calc) +
     `<div class="full" style="margin-top:12px"><label>Observación (nota fija del viaje) <span class="sub">· lo que pasa día a día va en Novedades, arriba</span></label><textarea data-k="observacion" placeholder="Ej: Programación nov · cargue en DHL">${esc(v.observacion||'')}</textarea></div>`;
   const lista = (id, k) => { $('#'+id).innerHTML = [...new Set(viajes.map(x=>x[k]).filter(Boolean))].sort().map(x=>`<option value="${esc(x)}">`).join(''); };
-  lista('dlPatio','patio'); lista('dlFwd','fwd');
+  // 10-dic (revisión): en un subviaje la casilla «Patio intermedio» sugiere también las bodegas de paso ya usadas (antes solo los patios)
+  if (v.padre) $('#dlPatio').innerHTML = lugaresDePaso().map(x=>`<option value="${esc(x)}">`).join(''); else lista('dlPatio','patio');
+  lista('dlFwd','fwd');
   // 9-dic (revisión, semana 2, F1): la foto de lo que la ventana MUESTRA al abrir, antes de cualquier evento (los extracostos ocultos y
   // la fecha de factura propuesta solo cambian cuando la persona toca algo); cambiosForm manda solo lo que difiere de ella
   FOTO_FORM = {id: v.id, n: ventanaN, vals: fotoForm()};
@@ -7251,6 +7333,8 @@ function pintarGpsViaje(v){
   if (window.MODO_CLIENTE || !claveActual()) { c.innerHTML = ''; return; }
   const g = gpsDeViaje(v), pl = String(v.placa || '').toUpperCase().replace(/[^A-Z0-9]/g, ''), fila = pl && (window.GPS || []).find(x => x.placa === pl);
   const estado = g ? `<a class="btn" href="${esc(g.url)}" target="_blank" rel="noopener">📍 ${g.satrack ? 'Ver en el GPS' : 'Ver el último punto'}</a> <span class="sub">${esc(g.titulo.replace(/^Ver en el GPS( \(último punto, en el mapa\))?( · )?/, ''))}</span>`
+    // 10-dic (revisión): con el contenedor en la bodega de paso, gpsDeViaje no da el punto (el camión ya se fue): se dice eso, no «pegue uno nuevo»
+    : !v.padre && sueltaCamion(v) ? `<span class="sub">El camión ya dejó el contenedor en ${esc((subEnBodegaPaso(v) || {}).patioSub || 'la bodega de paso')}: su GPS ya no es de este viaje${fila && typeof viejoTf === 'function' && viejoTf(fila) ? ' (en Tráfico sale su último punto)' : fila ? '' : ' (y esta placa no tiene enlace de GPS)'}.</span>`
     : fila && fila.estadoEnlace === 'Simon GPS' ? '<span class="sub">Esta placa se lee por la conexión con Simon GPS, pero no ha reportado un punto reciente.</span>'
     : fila ? `<span class="sub">El enlace de esta placa ${fila.estadoEnlace === 'Vencido' ? 'venció' : 'no está activo'}${fila.nota ? ' (' + esc(fila.nota) + ')' : ''}: pegue uno nuevo.</span>`
     : `<span class="sub">Esta placa no tiene enlace de GPS todavía.</span>`;
@@ -7945,7 +8029,7 @@ function nuevoSubviaje(id){
   // IMPO: ¿el contenedor se guarda lleno (temporal) o se vacía en la bodega de paso? (dominio vaciadoSub)
   $('#subCont').value = 'Lleno'; $('#subContBox').style.display = v.operacion === 'IMPO' ? '' : 'none';
   $('#subUsuario').value = usuarioGuardado() || '';
-  $('#dlPatio').innerHTML = [...new Set(viajes.map(x=>x.patio).concat(viajes.map(x=>x.patioSub)).filter(Boolean))].sort().map(x=>`<option value="${esc(x)}">`).join('');
+  $('#dlPatio').innerHTML = lugaresDePaso().map(x=>`<option value="${esc(x)}">`).join('');   // bodegapaso.js
   $('#ovSub').classList.add('open');
 }
 $('#subCancelar').onclick = () => $('#ovSub').classList.remove('open');
@@ -7971,6 +8055,89 @@ $('#subCrear').onclick = async () => {
   $('#subCrear').disabled = false;
 };
 
+/* ---------- bodegapaso.js · contenedor en bodega de paso: confirmar cada día dónde está (10-dic-2026) ----------
+ * Capa: pantalla. Pedido del usuario: «crear una acción para los contenedores en bodegas de paso de ubicarlo y a diario confirmar que allí
+ * está», «que pregunte algo como: ¿Usted asegura que verificó que el contenedor está allí? Escriba su nombre» y «que pueda ajustar la
+ * ubicación por si se creó después que el carro se fue» (mockup, pantalla 2, con la casilla del lugar).
+ * - Cuál contenedor: dominio.js subEnBodegaPaso (la misma regla de la parada «Bodega de paso» de Tráfico).
+ * - La confirmación es una marca del día (turno.js, pestaña Turno revisado; el servidor solo devuelve las de hoy, así que cada mañana vuelve
+ *   a pedirse sola): «ubic|<subviaje>|<cómo lo verificó>|<lugar>». Vale solo para el lugar que dice: si alguien cambia la bodega, se pide otra vez.
+ * - Ajustar el lugar cambia «Patio intermedio» (patioSub) del subviaje con guardarCambio (queda en el historial: antes → ahora, quién).
+ * - La firma: el nombre escrito debe ser el de quien entró al tablero (Ingresar como). Nada de esto necesita actualizar el servidor. */
+const COMO_VERIFICO = ['Llamé a la bodega', 'WhatsApp con la bodega', 'Lo vi en persona', 'Foto o soporte'];
+const lugarMarca = s => String(s || '').replace(/\|/g, '/').replace(/\s+/g, ' ').trim().slice(0, 80);
+const claveUbic = (s, como, lugar) => ['ubic', s.id, como, lugarMarca(lugar)].join('|');
+// la confirmación de hoy del lugar que el subviaje dice ahora (o null)
+function ubicacionHoy(s){
+  const pre = 'ubic|' + s.id + '|', aqui = minus(lugarMarca(s.patioSub));
+  return [...revisados().values()].filter(x => x.clave.startsWith(pre)).map(x => { const [, , como, ...l] = x.clave.split('|'); return {clave: x.clave, como, lugar: l.join('|'), usuario: x.usuario, hora: x.hora}; })
+    .filter(x => minus(x.lugar) === aqui).pop() || null;
+}
+const horaMarcaTxt = h => { const H = Number(String(h || '').slice(0, 2)), m = String(h || '').slice(3, 5); return isNaN(H) || !m ? String(h || '') : `${H % 12 || 12}:${m} ${H < 12 ? 'a. m.' : 'p. m.'}`; };
+const confirmadoTxt = c => `confirmado hoy ${horaMarcaTxt(c.hora)} por ${c.usuario}${c.como ? ' (' + (/^WhatsApp/.test(c.como) ? c.como : c.como.charAt(0).toLowerCase() + c.como.slice(1)) + ')' : ''}`;   // «WhatsApp» queda como se escribe
+// los lugares que ya se han usado como patio o bodega de paso (sugerencias)
+const lugaresDePaso = () => [...new Set(viajes.map(x => x.patio).concat(viajes.map(x => x.patioSub)).filter(Boolean))].sort();
+const firmaValida = (escrito, usuario) => !!usuario && minus(String(escrito || '').trim()) === minus(usuario);
+
+function abrirUbicacion(subId){
+  const s = viajePorId(subId), v = s && viajePorId(s.padre);
+  if (!s || !v || subEnBodegaPaso(v) !== s) return toast('Ese contenedor ya no está esperando en una bodega de paso');
+  const usuario = pedirUsuario(); if (!usuario) return;   // sin «Ingresar como» no hay a nombre de quién firmar
+  $('#ovUbic')?.remove();
+  const c = ubicacionHoy(s);
+  document.body.insertAdjacentHTML('beforeend', `<div class="ov open" id="ovUbic" style="z-index:75"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="ubTit" style="width:min(480px,100%)">
+    <h3 id="ubTit" style="margin:0 0 4px">¿Usted asegura que verificó hoy que el contenedor está allí?</h3>
+    <div class="sub">${esc(nombreTurno(v))}${v.contenedor && !String(nombreTurno(v)).includes(v.contenedor) ? ' · contenedor ' + esc(v.contenedor) : ''}${s.fechaDescargueSub ? ' · descargado el ' + esc(fd(s.fechaDescargueSub)) : ''}</div>
+    ${c ? `<div class="sub" style="margin-top:6px;color:var(--ok)">✔ Ya está ${esc(confirmadoTxt(c))}</div>` : ''}
+    <label style="display:block;margin-top:12px"><b>¿Dónde está?</b> <span class="sub">· si el subviaje se creó después de que el carro se fue y el lugar quedó mal, escriba dónde está realmente</span></label>
+    <input id="ubLugar" list="dlUbic" maxlength="80" value="${esc(s.patioSub || '')}" style="width:100%;margin-top:4px"><datalist id="dlUbic">${lugaresDePaso().map(x => `<option value="${esc(x)}">`).join('')}</datalist>
+    <div id="ubCambio" class="sub" style="margin-top:4px"></div>
+    <div style="margin-top:12px"><b>¿Cómo lo verificó?</b></div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">${COMO_VERIFICO.map(m => `<label class="btn" style="display:inline-flex;gap:6px;align-items:center;cursor:pointer"><input type="radio" name="ubComo" value="${esc(m)}"> ${esc(m)}</label>`).join('')}</div>
+    <label style="display:block;margin-top:12px"><b>Escriba su nombre para firmar</b></label>
+    <input id="ubFirma" maxlength="60" placeholder="${esc(usuario)}" autocomplete="off" style="width:100%;margin-top:4px">
+    <div id="ubAviso" class="sub" style="margin-top:4px">El botón se activa cuando el nombre escrito es el de quien entró al tablero (${esc(usuario)}).</div>
+    <div class="mfoot" style="margin-top:14px"><button type="button" class="btn" data-ub="0">Cancelar</button><button type="button" class="btn primary" data-ub="1" disabled>Sí, lo verifiqué: confirmar</button></div>
+  </div></div>`);
+  const ov = $('#ovUbic'), ok = ov.querySelector('[data-ub="1"]');
+  const leer = () => ({lugar: $('#ubLugar').value.replace(/\s+/g, ' ').trim(), como: (ov.querySelector('input[name="ubComo"]:checked') || {}).value || '', firma: $('#ubFirma').value});
+  let guardando = false;   // revisión 10-dic: mientras guarda, tocar otro campo no vuelve a habilitar el botón (evita dos confirmaciones)
+  const revisar = () => { if (guardando) return; const d = leer(), cambia = !!d.lugar && minus(lugarMarca(d.lugar)) !== minus(lugarMarca(s.patioSub));
+    ok.disabled = !(d.lugar && d.como && firmaValida(d.firma, usuario));
+    ok.textContent = cambia ? 'Cambiar el lugar y confirmar' : 'Sí, lo verifiqué: confirmar';
+    $('#ubCambio').innerHTML = cambia ? `Se cambiará la bodega de paso del subviaje: <s>${esc(s.patioSub || 'vacío')}</s> → <b>${esc(d.lugar)}</b> (queda en el historial, a su nombre)` : '';
+    $('#ubAviso').style.color = d.firma && !firmaValida(d.firma, usuario) ? 'var(--bad)' : ''; };
+  ov.addEventListener('input', revisar); ov.addEventListener('change', revisar);
+  ov.onclick = async e => { const b = e.target.closest('[data-ub]');
+    if (e.target === ov || (b && b.dataset.ub === '0')) return ov.remove();
+    if (!b || b.disabled || guardando) return;
+    const d = leer(); if (!d.lugar || !d.como || !firmaValida(d.firma, usuario)) return;
+    guardando = true; b.disabled = true; b.textContent = 'Guardando…';
+    let listo = false; try { listo = await confirmarUbicacion(s, d.lugar, d.como, usuario); } finally { guardando = false; }
+    if (listo) ov.remove(); else revisar(); };
+  setTimeout(() => $('#ubLugar')?.focus(), 50);
+}
+// guarda el lugar (si cambió) y la marca del día. → true si quedó confirmado
+async function confirmarUbicacion(s, lugar, como, usuario){
+  if (minus(lugarMarca(lugar)) !== minus(lugarMarca(s.patioSub))) {
+    const r = await guardarCambio(s.id, {patioSub: lugar}, usuario);
+    // si guardarCambio falló, ya dejó su propio aviso (el motivo del servidor, o «no sé si se guardó»): no se tapa con otro
+    if (r === false) return false;
+    if (minus(lugarMarca((viajePorId(s.id) || {}).patioSub)) !== minus(lugarMarca(lugar))) { toast('No se cambió el lugar: no se confirmó'); return false; }
+  }
+  const k = claveUbic(s, como, lugar);
+  if (revisados().has(k)) { toast('Ya estaba confirmado hoy'); return true; }   // la marca es un interruptor: otro clic la quitaría
+  await marcarRevisado(k);
+  const hecho = revisados().has(k);
+  if (hecho) { toast(`Confirmado: el contenedor está en ${lugar}`); if (typeof renderTrafico === 'function') renderTrafico(); }   // la Bandeja ya se repintó (turno.js repintarTurno)
+  return hecho;
+}
+// el renglón de la Bandeja (bandeja.js) y la línea de Tráfico (trafico.js) usan estos textos
+function lineaUbicacion(v, s){
+  const c = ubicacionHoy(s), d = s.fechaDescargueSub ? diffDias(s.fechaDescargueSub) : null;
+  return {c, html: `Contenedor ${esc(v.contenedor || 'sin número')} en <b>${esc(s.patioSub)}</b>${s.fechaDescargueSub ? ` desde ${esc(fd(s.fechaDescargueSub))}${d < 0 ? ` (${-d} ${d === -1 ? 'día' : 'días'})` : ''}` : ''}`
+    + ` · urbano ${s.fechaUrbano ? esc(fd(s.fechaUrbano)) : 'sin fecha'}`};
+}
 /* ---------- programación mensual de Reckitt: comparar el cuadro de Jhonier con la base y aplicar (✉ Llenar datos desde correos) ----------
  * Se carga antes de correos.js: sus botones (#progAplicar…) se conectan allí al cargar la página. */
 /* ---------- programación mensual de cargues (correo de Jhonier): crear los viajes del mes y aplicar los cambios de cada versión ---------- */
@@ -10022,7 +10189,7 @@ montarDevolucion();
 // Al recargar guarda la vista, el modo, los filtros y el punto de la página (sessionStorage rkt-estado) e inicio.js los devuelve:
 // se ve igual que antes. La dirección nueva (?v=<nueva>) evita la copia guardada del navegador y de GitHub Pages. La sesión
 // "Ingresar como" se conserva. En la copia local sin publicar (app/index.html) no hace nada.
-const VERSION_TABLERO = 'b5922dd00c';
+const VERSION_TABLERO = '7290955fb2';
 const REVISAR_VERSION_MIN = 5;
 const ocupado = () => !!document.querySelector('.ov.open, #chat.open') || !!($('#mNCambios') && $('#mNCambios').textContent);
 // lo que se ve ahora (vista, modo, filtros, punto de la página), para dejarlo igual después de recargar (inicio.js restaurarEstado)
@@ -12202,6 +12369,8 @@ const BLOQUES = [
   // 22-nov (pedido 11689, "revisar si lleva subviaje" sin dónde responder): las alertas de criterio son preguntas con dos respuestas (respuestas.js)
   ['pregunta', '¿Aplica?', 'p-warn', 'El sistema sospecha algo y solo una persona sabe si es cierto: se responde sí o no, con motivo, y la pregunta se cierra'],
   ['donde', '¿Dónde va?', 'p-acc', 'Vehículo en movimiento: confirmar en cada ronda dónde va (o "Sigue igual")'],
+  // 10-dic ("crear una acción para los contenedores en bodegas de paso de ubicarlo y a diario confirmar que allí está"): bodegapaso.js
+  ['bodega', '📦 Bodega de paso', 'p-acc', 'El contenedor espera el urbano en una bodega de paso: cada día alguien confirma, con su nombre, que sigue allí (o corrige el lugar)'],
   ['hacer', 'Por hacer', 'p-warn', 'Algo que hay que pedir o conseguir antes de una fecha (la cita antes del cierre documental, el vehículo antes del retiro…)'],
   ['nocoincide', '⚠ No coincide', 'p-bad', 'La base dice una cosa y un correo o documento dice otra: alguien decide cuál vale'],
   ['datos', 'Datos de correos', 'p-warn', 'Valores nuevos de los correos para aprobar'],
@@ -12214,7 +12383,7 @@ const BLOQUES = [
 // 10-nov ("que el equipo entienda qué debe hacer"): cada renglón empieza con la instrucción, en una frase con verbo. El nombre del
 // bloque (la etiqueta de color) dice de qué tipo es; esto dice qué hacer.
 const QUE_HACER = {gps: 'El GPS ubica el vehículo: confirme si es lo esperado', programacion: 'Revise lo que mandó Reckitt y aplíquelo en el tablero', crear: 'Cree el viaje que pide el correo', tomar: 'Tome este viaje nuevo: ábralo y revise sus datos', vehiculo: 'Asigne vehículo y conductor',
-  sinact: 'Actualice el viaje: ¿se hizo o cambió la fecha?', pregunta: 'Responda sí o no: el sistema sospecha y usted sabe', paso: 'Confirme si este paso ya se hizo', donde: 'Confirme dónde va el vehículo',
+  sinact: 'Actualice el viaje: ¿se hizo o cambió la fecha?', pregunta: 'Responda sí o no: el sistema sospecha y usted sabe', paso: 'Confirme si este paso ya se hizo', donde: 'Confirme dónde va el vehículo', bodega: 'Confirme que el contenedor sigue en la bodega de paso, o corrija dónde está',
   nocoincide: 'Marque los datos que quiere decidir: usar lo que llegó o dejar lo del viaje', datos: 'Guarde los datos nuevos del correo si son correctos', pedido: 'Haga lo que pide el correo y márquelo hecho',
   falta: 'Complete estos datos en el viaje', registro: 'Corrija los datos del conductor o del vehículo', cierre: 'Cierre el día y deje la nota de entrega de turno', manana: 'Deje listo lo de mañana'};
 const HORIZONTE_FALTA = 5;   // días: los faltantes de viajes que arrancan después quedan en Errores (revisión, no del día)
@@ -12366,6 +12535,12 @@ function armarBandeja(){
       acc: `<button type="button" class="link" onclick="abrirBarrido({dias: 10, pedido: '${ref}', contenedor: '${esc(x.contenedor)}'})" title="Abre los correos del pedido: el correo dice cuántos contenedores trae y cuáles faltan; pulse Crear el viaje que falta">＋ Crear viaje</button>`},
       'Viajes por crear', {asunto: 'importación', accion: 'Crear viaje IMPO'});
   });
+  // 10-dic · 📦 Bodega de paso (la misma fila para el viaje abierto y para el cerrado con el urbano pendiente; revisión 10-dic)
+  const filaBodega = v => { const s = subEnBodegaPaso(v), u = s && lineaUbicacion(v, s);
+    if (u && !u.c) add(v, {b: 'bodega', k: 'ubicb|' + s.id, area: 'Operaciones', abierta: true,
+      html: `📦 ${u.html}<br><span class="sub">Hoy nadie ha confirmado dónde está (subviaje ${esc(s.id)}).</span>`,
+      acc: btnT('✓ Sigue allí', `data-b-ubic="${esc(s.id)}"`, 'Pregunta si usted lo verificó hoy, cómo, y su nombre; ahí mismo puede corregir el lugar') + btnT('📍 Está en otro lugar', `data-b-ubic="${esc(s.id)}"`, 'La misma ventana: escriba dónde está realmente, cómo lo verificó y su nombre') + btnT('Abrir el subviaje', `data-b-abrir="${esc(s.id)}"`)}); };
+  viajes.filter(v => !v.padre && !esPrueba(v) && situacion(v) === 'Cerrado').forEach(filaBodega);
   // 11-nov (decisión del usuario: "vigilarlos igual"): el viaje principal quedó Cerrado con el urbano de un subviaje todavía pendiente.
   // Antes ese subviaje desaparecía de aquí (solo se recorrían los viajes abiertos).
   viajes.filter(v => !v.padre && !esPrueba(v) && situacion(v) === 'Cerrado').forEach(v => hijosDe(v).filter(s => vigente(s) && !cumplido(s, 'fechaUrbano')).forEach(s =>
@@ -12443,7 +12618,8 @@ function armarBandeja(){
       html: `${x.padre ? `${esc(nombreSub(x))} · ` : ''}<b>${esc(p.txt)}</b> ${esc(fd(p.fecha))}${p.dias ? ` · hace ${p.dias} d` : ' · hoy'}`,
       acc: botonConfirmar({v: x, ...p}, 'Sí, ya se hizo') + btnT('No se hizo: poner nueva fecha', `data-b-abrir="${x.id}"`, 'Abre el viaje para poner la fecha nueva con su causa')})));
     if (!pasosPorConfirmar(v).some(p => !p.naviera)) sinActualizar(v).forEach(s => add(v, {b: 'sinact', k: kSeg(v), html: `${esc(s.msg)}<br><span class="sub">${esc(s.porque || '')}</span>`,
-      acc: btnT('Actualizar el viaje', `data-b-abrir="${v.id}"`) + (v.placa ? lnkT(ICONO_WA + 'Preguntar al conductor dónde va', waConductor(v, '¿dónde vas? Confírmame tu ubicación y a qué hora llegas')) : '')}));
+      // 10-dic (4.ª revisión): con el contenedor en la bodega de paso el conductor ya se fue: no se le pregunta dónde va (el contenedor se confirma en 📦)
+      acc: btnT('Actualizar el viaje', `data-b-abrir="${v.id}"`) + (v.placa && !sueltaCamion(v) ? lnkT(ICONO_WA + 'Preguntar al conductor dónde va', waConductor(v, '¿dónde vas? Confírmame tu ubicación y a qué hora llegas')) : '')}));
     // ¿Dónde va? (seguimiento de la ronda): vehículos en movimiento sin nada atrasado; "Sigue igual" lo marca revisado en esta ronda
     // 10-nov (corrección): antes esta fila solo salía si el viaje además tenía un paso por confirmar (un "else" de más); los vehículos
     // en movimiento sin nada pendiente contaban en la ronda pero no tenían dónde marcarse, y la ronda no se podía cerrar desde aquí
@@ -12455,6 +12631,9 @@ function armarBandeja(){
     hijosDe(v).filter(s => urbanoEnSeguimiento(s) && !T.R.has(kSeg(s))).forEach(s => { const p = pulsoSubviaje(s);
       add(v, {b: 'donde', k: kSeg(s), html: `${esc(nombreSub(s))}${s.placa ? ' · <span class="placa">' + esc(s.placa) + '</span>' : ''}<br>📍 <b>${esc(p.donde)}</b>${p.app ? '<br>' + esc(p.app) : ''}${ultimoComentario(s) ? '<br><span class="sub">' + ultimoComentario(s) + '</span>' : ''}`,
         acc: btnT('Actualizar el viaje', `data-b-abrir="${s.id}"`) + lnkT(ICONO_WA + 'Preguntar al conductor si está listo', waConductor(s, '¿todo listo para el urbano de mañana? Confírmame')) + btnT('📍 Sigue igual', `data-t-rev="${kSeg(s)}"`, 'Lo marca revisado en esta ronda para todo el equipo')}); });
+    // 10-dic · 📦 Bodega de paso: el contenedor espera el urbano; cada día alguien confirma con su nombre que sigue allí, o corrige el lugar
+    // (bodegapaso.js abrirUbicacion). Confirmado hoy, el renglón se va hasta mañana (la marca es del día)
+    filaBodega(v);
     // 5 · Datos de correos (Llenar datos + los datos de cada acción): se aprueban o rechazan aquí; la acción que los trajo se cierra
     // una línea por área: los datos de cobro (extracostos, RBHY, factura…) son de Facturación, el resto de Operaciones
     ['Operaciones', 'Facturación'].forEach(area => {
@@ -12559,7 +12738,7 @@ function armarBandeja(){
   // 19-nov: "Ver correo" en TODAS las tarjetas de un viaje, no solo en las que vienen de una acción de la bitácora
   tarjetas.forEach(t => { if (t.v) t.items.forEach(i => { if (i.acc && !/Ver correo/.test(i.acc)) i.acc += verCorreoViaje(t.v, i.b === 'tomar'); }); });
   // lo que ya no tiene sentido pedirle a un viaje que Reckitt canceló (sin vehículo ni ejecución): vehículo, pasos, dónde va, faltantes…
-  const MOOT = ['tomar', 'vehiculo', 'sinact', 'gps', 'paso', 'pregunta', 'donde', 'hacer', 'falta', 'manana', 'registro'];
+  const MOOT = ['tomar', 'vehiculo', 'sinact', 'gps', 'paso', 'pregunta', 'donde', 'bodega', 'hacer', 'falta', 'manana', 'registro'];
   tarjetas.forEach(t => { const c = t.v && CANCELA.get(t.v.id); if (c && !c.x.conMovimiento) t.items = t.items.filter(i => !MOOT.includes(i.b)); });
   // roja = la misma línea roja de Mi turno (bloquea el tablero mientras no tenga excepción vigente); su excepción, la misma
   // una línea que junta varias cosas (datos + sus acciones; sin vehículo + "asignar vehículo") lleva todas sus claves (ks):
@@ -12724,6 +12903,7 @@ $('#bandeja').onclick = e => {
   else if (d.bOp !== undefined) elegirOperacion(d.bOp);
   else if (d.bCampo) abrirEnCampo(d.bCampo, d.campo);   // calidad.js: abre el viaje con el cursor en esa casilla
   else if (d.bAbrir) abrir(d.bAbrir);
+  else if (d.bUbic) abrirUbicacion(d.bUbic);   // bodegapaso.js: ¿sigue allí? con firma, o corregir el lugar
   // 19-nov (revisión): las acciones que escriben en el servidor se atienden una a la vez por tarjeta; un segundo clic mientras tanto se ignora
   // (antes un doble clic repetía la decisión o la cancelación y daba un aviso de error espurio)
   else if (d.bCancelar) unaVez('canc|' + d.bCancelar, () => cancelarPorReckitt(d.bCancelar));   // programacion.js
