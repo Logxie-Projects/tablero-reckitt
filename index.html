@@ -7451,6 +7451,16 @@ async function guardarRegistroUI(){
   } catch(e) { toast('No se guardó: ' + e.message); }
   finally { b.disabled = false; b.textContent = 'Guardar datos'; }
 }
+// la fecha del primer paso NUESTRO del viaje que falta (si aún no tiene fecha, hoy; si ya cumplió todos, al final): ordena los viajes de un
+// mismo conductor del más próximo al más lejano. Los pasos de la naviera (zarpe, llegada: p[2]) no cuentan: para el conductor ese viaje
+// terminó al entregar en puerto. Un paso posterior ya hecho da por hechos los anteriores (como dominio.js hechoDesde). Cuenta el próximo
+// paso pendiente de hoy en adelante; uno sin fecha cuenta como hoy si antes no hay otro pendiente de hoy en adelante (falta programarlo).
+// Un viaje que solo tiene pasos atrasados sin confirmar va detrás de todos los que tienen algo de hoy o después (revisión independiente:
+// si no, la entrega en puerto «por confirmar» de un viaje ya entregado le ganaba al viaje de hoy o de mañana); uno con todo hecho, al final.
+const proximoPasoFecha = v => { const P = pasosDe(v), ok = j => P.slice(j).some(x => cumplido(v, x[0]));
+  const pend = P.filter((x, j) => !x[2] && !ok(j)); if (!pend.length) return '9999-12-31';
+  for (const x of pend) { const f = fechaPaso(v, x[0]); if (!f) return HOY; if (f >= HOY) return f; }
+  return '9999-12-30'; };
 // Mi turno · Seguimiento: vehículos y conductores de los viajes de los próximos 7 días (o en movimiento) con datos incompletos.
 // Bloquea (roja) si el viaje arranca en 72 h o menos o ya está en movimiento. Una fila por vehículo o conductor.
 function filasRegistro(V){
@@ -7467,10 +7477,13 @@ function filasRegistro(V){
       if (!prev) filas.set(k, {k, tipo: 'reg', clase: t, nombre, falta, v, roja});
       else if (roja && !prev.roja) Object.assign(prev, {v, roja});
     });
-    // celular completo pero sin confirmar con el mensaje de prueba: se pide, no bloquea
+    // celular completo pero sin confirmar con el mensaje de prueba: se pide, no bloquea.
+    // 10-dic (el usuario no la encontraba en SXS968 EXPO ARGENTINA, de hoy: estaba en EXPO PERU, ya entregado en puerto; «sí» a cambiarlo):
+    // una sola tarjeta por conductor, en su viaje más próximo (el del paso pendiente más cercano, proximoPasoFecha), no en el primero de la lista
     const c = textoReal(v.conductor) && conductorReg(v.conductor);
-    if (c && c.cedula && celularCO(c.celular) && !celularConfirmado(c)) { const k = 'ver|' + nombreClave(c.nombre);
-      if (!filas.has(k)) filas.set(k, {k, tipo: 'reg', clase: 'V', nombre: c.nombre, celular: celularCO(c.celular), estadoVer: c.verificado, falta: ['confirmar celular'], v, roja: false}); }
+    if (c && c.cedula && celularCO(c.celular) && !celularConfirmado(c)) { const k = 'ver|' + nombreClave(c.nombre), prev = filas.get(k);
+      if (!prev) filas.set(k, {k, tipo: 'reg', clase: 'V', nombre: c.nombre, celular: celularCO(c.celular), estadoVer: c.verificado, falta: ['confirmar celular'], v, roja: false});
+      else if (proximoPasoFecha(v) < proximoPasoFecha(prev.v)) prev.v = v; }
   });
   return [...filas.values()].sort((a, b) => b.roja - a.roja || String(primerEvento(a.v) || '').localeCompare(String(primerEvento(b.v) || '')));
 }
@@ -9896,7 +9909,7 @@ montarDevolucion();
 // Al recargar guarda la vista, el modo, los filtros y el punto de la página (sessionStorage rkt-estado) e inicio.js los devuelve:
 // se ve igual que antes. La dirección nueva (?v=<nueva>) evita la copia guardada del navegador y de GitHub Pages. La sesión
 // "Ingresar como" se conserva. En la copia local sin publicar (app/index.html) no hace nada.
-const VERSION_TABLERO = '61040de366';
+const VERSION_TABLERO = 'ceb268d99b';
 const REVISAR_VERSION_MIN = 5;
 const ocupado = () => !!document.querySelector('.ov.open, #chat.open') || !!($('#mNCambios') && $('#mNCambios').textContent);
 // lo que se ve ahora (vista, modo, filtros, punto de la página), para dejarlo igual después de recargar (inicio.js restaurarEstado)
