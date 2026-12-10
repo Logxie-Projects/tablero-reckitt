@@ -113,12 +113,89 @@ td.despues{color:var(--ok);font-weight:600}
 const API = window.API_URL || 'https://script.google.com/macros/s/AKfycbz_st7NWwfY57QfMyTBLGxnufoIMgvlh3wKIwgi2PuzcrT409dFKI7iPsz3hOhUFKQ0/exec';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-// 9-dic (pedido del usuario: demoras al abrir WhatsApp): la misma regla del tablero (src/tablero/base.js waLink). Con número, en el
-// computador va directo al chat en WhatsApp Web; wa.me pasaba por una página intermedia que pedía uno o dos clics más. En el celular, wa.me
-// abre la app en ese chat. Un celular de 10 dígitos (3…) lleva el 57 delante.
-const waUrl = (tel, texto) => { const t = String(tel || '').replace(/\D/g, '').replace(/^(3\d{9})$/, '57$1'), q = encodeURIComponent(texto || '');
-  const celular = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '') || (/Macintosh/.test(navigator.userAgent || '') && navigator.maxTouchPoints > 1);   // iPad: «Macintosh» táctil
-  return t && !celular ?`https://web.whatsapp.com/send?phone=${t}&text=${q}` : `https://wa.me/${t}?text=${q}`; };
+// WhatsApp: el MISMO bloque que el tablero (src/tablero/base.js, desde «esCelular» hasta el clic en captura); si se cambia uno, cambiar el otro.
+// waUrl = waLink: con número, en el computador, la app o WhatsApp Web según lo elegido en este computador (se pregunta la primera vez).
+// 9-dic, después (el usuario: los computadores del equipo tienen la app de escritorio, «Sí, úsala»; y «¿qué pasa si no la tienen instalada?»
+// → «sí» a preguntar en cada computador): en el computador, con número, la primera vez se pregunta «¿Cómo abrir WhatsApp en este
+// computador?» (app de escritorio o WhatsApp Web) y queda guardado en ese navegador (localStorage 'rkt-wa', el mismo para el tablero y
+// Despacho). La app (whatsapp://send) abre el chat al instante, sin pestaña nueva; la primera vez Chrome pregunta «¿Abrir WhatsApp?» (se
+// puede marcar «Permitir siempre»). Sin la app el enlace no hace nada: por eso, al abrirla, sale abajo unos segundos «¿No abrió? Usar
+// WhatsApp Web en este computador». Se cambia en 👤 (Ingresar como…). En el celular, el iPad y sin número sigue wa.me.
+// (el iPad con iPadOS 13 o más se presenta como «Macintosh»: se reconoce porque es táctil)
+const esCelular = () => typeof navigator !== 'undefined' && (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '') || (/Macintosh/.test(navigator.userAgent || '') && navigator.maxTouchPoints > 1));
+let waPrefMem = '';   // si el navegador no deja guardar datos, la elección vale mientras la página esté abierta
+const waPref = () => { try { return localStorage.getItem('rkt-wa') || waPrefMem; } catch(e){ return waPrefMem; } };   // 'app' | 'web' | '' (preguntar)
+const guardarWaPref = m => { waPrefMem = m; try { localStorage.setItem('rkt-wa', m); } catch(e){} };
+const waEtiqueta = m => m === 'app' ? 'App de escritorio' : m === 'web' ? 'WhatsApp Web' : 'se pregunta la primera vez';
+const waLink = (tel, texto) => { const t = String(tel || '').replace(/\D/g, '').replace(/^(3\d{9})$/, '57$1'), q = encodeURIComponent(texto || '');
+  return !t || esCelular() ? `https://wa.me/${t}?text=${q}` : `${waPref() === 'web' ? 'https://web.whatsapp.com/send?' : 'whatsapp://send?'}phone=${t}&text=${q}`; };
+// el mismo chat en WhatsApp Web o en la app
+const waWeb = url => String(url).replace(/^whatsapp:\/\/send\?/i, 'https://web.whatsapp.com/send?');
+const waApp = url => String(url).replace(/^https:\/\/web\.whatsapp\.com\/send\?/i, 'whatsapp://send?');
+const esChatWa = url => /^(whatsapp:\/\/send\?|https:\/\/web\.whatsapp\.com\/send\?)/i.test(String(url));
+/** Abre un enlace de waLink (desde código o desde el clic en un enlace). modo ('app'|'web') manda sobre la preferencia solo esta vez.
+ *  La app se abre en esta misma pestaña: el tablero no se va (el navegador solo le pasa el enlace a la app). El navegador solo abre la app o
+ *  una pestaña justo después de un clic: si se llama después de esperar al servidor o a un «¿Enviar…?» y el clic ya expiró
+ *  (navigator.userActivation), sale abajo «El mensaje está listo · Abrir WhatsApp» (ese clic nuevo sí la abre). */
+function abrirWhatsApp(url, modo){
+  url = String(url);
+  const chat = esChatWa(url) && !esCelular(), m = modo || waPref();
+  if (chat && !m) return preguntarWhatsApp(url);
+  const act = typeof navigator !== 'undefined' && navigator.userActivation;
+  if (act && !act.isActive) return avisoWhatsApp(url, 'listo');
+  if (!chat) return void window.open(url, '_blank', 'noopener');
+  if (m === 'web') return void window.open(waWeb(url), '_blank', 'noopener');
+  location.href = waApp(url);
+  avisoWhatsApp(url, 'abriendo');
+}
+const WA_BTN = 'color:#fff;background:#25d366;padding:6px 12px;border-radius:8px;text-decoration:none;font-weight:700';
+function avisoWhatsApp(url, tipo){
+  document.getElementById('waAviso')?.remove();
+  const d = document.createElement('div'); d.id = 'waAviso';
+  d.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:99999;background:#1f2937;color:#fff;padding:10px 14px;border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.3);font-size:14px;display:flex;gap:12px;align-items:center;max-width:calc(100% - 24px)';
+  const app = esChatWa(url) && !esCelular() && waPref() !== 'web', web = `href="${esc(waWeb(url))}" data-wa-modo="web" target="_blank" rel="noopener" style="color:#9ae6b4"`;
+  d.innerHTML = (tipo === 'abriendo'
+    ? `<span>Abriendo WhatsApp de escritorio…</span><a ${web} data-wa-guardar="1">¿No abrió? Usar WhatsApp Web en este computador</a>`
+    : `<span>El mensaje está listo</span><a href="${esc(url)}" target="_blank" rel="noopener" style="${WA_BTN}">${app ? 'Abrir WhatsApp' : esChatWa(url) ? 'Abrir WhatsApp Web' : 'Abrir WhatsApp'}</a>`
+      + (app ? `<a ${web}>WhatsApp Web</a>` : ''))
+    + `<button type="button" style="background:none;border:0;color:#ccc;font-size:18px;cursor:pointer" title="Cerrar">×</button>`;
+  d.addEventListener('click', e => { if (e.target.closest('a,button')) setTimeout(() => d.remove(), 0); });
+  document.body.appendChild(d); setTimeout(() => d.remove(), tipo === 'abriendo' ? 9000 : 30000);
+}
+/** «¿Cómo abrir WhatsApp en este computador?»: guarda la respuesta y, si venía de un enlace, lo abre (el clic en la respuesta sirve de clic). */
+function preguntarWhatsApp(url){
+  document.getElementById('waPregunta')?.remove();
+  const d = document.createElement('div'); d.id = 'waPregunta';
+  d.style.cssText = 'position:fixed;inset:0;z-index:99998;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px';
+  const actual = waPref();
+  const op = (m, titulo, sub) => `<button type="button" data-wa-elegir="${m}" style="display:block;width:100%;text-align:left;margin-top:8px;padding:10px 12px;border-radius:10px;border:2px solid ${actual === m ? '#25d366' : '#d1d5db'};background:#fff;color:#111;cursor:pointer;font-size:14px"><b>${titulo}</b><br><span style="color:#555;font-size:12px">${sub}</span></button>`;
+  d.innerHTML = `<div role="dialog" aria-modal="true" style="background:#fff;color:#111;border-radius:14px;padding:18px;width:min(440px,100%);box-shadow:0 10px 40px rgba(0,0,0,.35);font-size:14px">
+    <h3 style="margin:0 0 6px;font-size:17px">¿Cómo abrir WhatsApp en este computador?</h3>
+    <div style="color:#555;font-size:13px">Se guarda en este computador y no se vuelve a preguntar. Se cambia en el tablero, en 👤 (donde se elige el nombre).</div>
+    ${op('app', '💻 App de WhatsApp de escritorio', 'Si está instalada en este computador: abre el chat al instante, sin pestaña nueva')}
+    ${op('web', '🌐 WhatsApp Web', 'Si no está instalada: abre el chat en una pestaña nueva del navegador (tarda unos segundos)')}
+    <button type="button" data-wa-elegir="" style="margin-top:12px;background:none;border:0;color:#555;cursor:pointer;font-size:13px">Cancelar</button></div>`;
+  d.addEventListener('click', e => {
+    if (e.target === d) return d.remove();
+    const b = e.target.closest('[data-wa-elegir]'); if (!b) return;
+    d.remove(); const m = b.dataset.waElegir; if (!m) return;
+    guardarWaPref(m); const et = document.getElementById('waEtiqueta'); if (et) et.textContent = waEtiqueta(m);
+    if (url) abrirWhatsApp(url, m);
+    else if (typeof toast === 'function') toast('En este computador WhatsApp se abrirá en: ' + waEtiqueta(m));
+  });
+  document.body.appendChild(d);
+}
+// los enlaces al chat (lnkT, la tarjeta del viaje, el registro, el aviso) llevan target="_blank": en el computador el clic se atiende aquí
+// (fase de captura: antes de los onclick que detienen el clic, como el de la tarjeta del viaje) para preguntar la primera vez, abrir la app
+// sin dejar una pestaña en blanco o abrir WhatsApp Web, según lo elegido en este computador
+if (typeof document !== 'undefined') document.addEventListener('click', e => {
+  const a = e.target && e.target.closest ? e.target.closest('a[href^="whatsapp:"], a[href^="https://web.whatsapp.com/send"]') : null;
+  if (!a || e.button || esCelular()) return;
+  e.preventDefault();
+  if (a.dataset.waGuardar && a.dataset.waModo) guardarWaPref(a.dataset.waModo);
+  abrirWhatsApp(a.href, a.dataset.waModo);
+}, true);
+const waUrl = waLink;
 const ls = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { } } };
 const qs = new URLSearchParams(location.search);
 let CLAVE = qs.get('clave') || ls.get('despacho_clave') || '';
@@ -603,7 +680,7 @@ async function decidirAhora(token, aprobado) {
   const r = await postear({ action: 'revisarIdentidad', token, aprobado });
   if (!r.ok) return toast('Error: ' + r.error);
   cerrarVentana(); toast(aprobado ? 'Identidad aprobada' : 'Rechazada: el conductor deberá repetirla');
-  if (!aprobado) { const a = D.asignaciones.find(x => x.token === token); if (a.telefono) window.open(waUrl(a.telefono, 'Hola, no pudimos confirmar su identidad. Por favor abra de nuevo el enlace del viaje, acéptelo otra vez y tómese la selfie y la foto de la cédula con buena luz: ' + enlaceApp(a))); }
+  if (!aprobado) { const a = D.asignaciones.find(x => x.token === token); if (a.telefono) abrirWhatsApp(waUrl(a.telefono, 'Hola, no pudimos confirmar su identidad. Por favor abra de nuevo el enlace del viaje, acéptelo otra vez y tómese la selfie y la foto de la cédula con buena luz: ' + enlaceApp(a))); }
   cargar(true);
 }
 function cargarFotos() {
