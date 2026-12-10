@@ -493,9 +493,13 @@ h3.dia-reunion{background:var(--accent-soft);color:var(--text);font-size:15px;pa
 .rc-para{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:4px;font-size:13px;color:var(--text)}   /* resumen-cliente.js */
 .rc-para label{display:flex;gap:5px;align-items:center;cursor:pointer}
 .aviso-version{position:sticky;top:0;z-index:80;display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap;padding:8px 16px;background:#fef3c7;color:#92400e;font-weight:600;border-bottom:1px solid #f59e0b}   /* version.js */
-.rc-buscar{display:flex;gap:8px;margin:4px 0 8px;position:sticky;top:0;background:var(--surface);padding:4px 0;z-index:1}   /* resumen-cliente.js */
-.rc-buscar input{flex:1;min-width:0}
 .rc-fila.hidden{display:none}
+/* 10-dic: 📨 Resumen al cliente con la barra de filtros de Torre de Control (resumen-cliente.js barraResCli) */
+.rc-barra{margin-top:8px}
+.rc-ops{margin:4px 0 6px}
+@media (min-width:641px){.rc-ops .bj-op.grande{padding:7px 6px;font-size:12px;letter-spacing:.02em}}   /* en el celular quedan las reglas de Torre de Control */
+.rc-filtros{display:flex;flex-wrap:wrap;gap:4px}
+.rc-acc{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}
 .ruta .hijo .hijo-pie{grid-column:1/-1;display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;border-top:1px dashed var(--border);padding-top:6px;margin-top:2px}   /* lean.js pieHijo */
 
 /* puntaje del viaje (ventana del viaje) */
@@ -1466,11 +1470,12 @@ body.en-errores #gbar>:not(.g-ops),body.en-errores #modosHdr{display:none}
   </div>
 </div>
 <div class="ov" id="ovResCli">
-  <div class="modal" role="dialog" aria-modal="true" style="width:min(760px,100%)">
+  <div class="modal" role="dialog" aria-modal="true" style="width:min(900px,100%)">
     <h3>📨 Resumen al cliente</h3>
     <div class="sub">Status de los viajes para Reckitt, sin enlaces. Marque los que van; "Enviar prueba" lo manda solo a calidad@ para revisarlo.</div>
     <div class="sub" id="rcPara" style="margin-top:6px"></div>
-    <div id="rcLista" style="margin-top:8px;max-height:55vh;overflow:auto"></div>
+    <div id="rcFiltros" class="rc-barra"></div>
+    <div id="rcLista" style="margin-top:8px;max-height:48vh;overflow:auto"></div>
     <div class="mfoot"><span class="sub" id="rcN" style="margin-right:auto"></span><button class="btn" id="rcCerrar">Cerrar</button><button class="btn" id="rcPrueba">Enviar prueba (a calidad@)</button><button class="btn primary" id="rcEnviar">Enviar al cliente</button><div id="rcHist" class="rc-hist" role="status" aria-live="polite"></div></div>
   </div>
 </div>
@@ -4695,10 +4700,16 @@ const valorFiltro = (v, campo, vacio) => String(v[campo]||'').trim() || vacio;
 // buscador libre: cada palabra debe aparecer en algún dato del viaje o de sus subviajes (placa, contenedor, RBHY, observación…);
 // sin tildes ni mayúsculas, y los códigos se comparan sin guiones ni espacios (TLLU769774-2 = TLLU7697742)
 const textoViaje = v => [v, ...viajes.filter(x => x.padre === v.id)].map(x => Object.entries(x).filter(([k, y]) => k!=='historial' && y!==null && typeof y!=='object').map(([, y]) => y).join(' ')).join(' ');
+// 10-dic: mientras se arma una barra de filtros, el texto de cada viaje para Buscar se calcula UNA vez (antes, una vez por cada opción
+// de cada lista: con algo escrito en Buscar la barra tardaba 3 s). Solo vive durante esa llamada: nunca queda un texto viejo.
+let TEXTO_MEMO = null;
+function conMemoTexto(f){ if (TEXTO_MEMO) return f(); TEXTO_MEMO = new Map(); try { return f(); } finally { TEXTO_MEMO = null; } }
 function enTexto(v){
   const t = minus(G.q).split(/\s+/).filter(Boolean);
   if (!t.length) return true;
-  const txt = minus(textoViaje(v)), comp = txt.replace(/[^a-z0-9]/g, '');
+  let m = TEXTO_MEMO && TEXTO_MEMO.get(v);
+  if (!m) { const tx = minus(textoViaje(v)); m = {tx, comp: tx.replace(/[^a-z0-9]/g, '')}; if (TEXTO_MEMO) TEXTO_MEMO.set(v, m); }
+  const txt = m.tx, comp = m.comp;
   return t.every(w => txt.includes(w) || (w.replace(/[^a-z0-9]/g, '') && comp.includes(w.replace(/[^a-z0-9]/g, ''))));
 }
 const enListas = v => !v.padre && FILTROS_LISTA.every(([k, campo, , vacio]) => !G[k] || valorFiltro(v, campo, vacio)===G[k]) && enTexto(v) && (!G.fact || cobro(v).fact===G.fact);
@@ -4715,9 +4726,15 @@ const enGlobal = v => (!G.op || v.operacion===G.op) && (G.foco===FOCO_CANCELADOS
   && (!G.foco || (G.foco===FOCO_CANCELADOS ? cancelado(v) : G.foco===FOCO_OPS ? pendientesOps(v).length > 0 : focoDe(v)===G.foco)) && enReunion(v);   // reunion.js
 // cuántos viajes se verían al elegir esa opción, con los demás filtros como están y con el mismo ajuste de STATUS que
 // hará la barra al elegirla (ajustarStatus): así el número de la opción es el que se ve después
-function cuentaCon(cambio){ const antes = G; G = {...G, ...cambio}; ajustarStatus(antes); try { return viajes.filter(enGlobal).length; } finally { G = antes; } }
+// 10-dic: 📨 Resumen al cliente usa esta misma barra, pero cuenta sobre SU lista (resumen-cliente.js barraResCli): mientras la pinta,
+// FILTRO_CONTEO = {lista, pred}; fuera de eso es null y todo cuenta como siempre
+let FILTRO_CONTEO = null;
+function cuentaCon(cambio){ const antes = G; G = {...G, ...cambio};
+  if (FILTRO_CONTEO) { try { return FILTRO_CONTEO.lista.filter(FILTRO_CONTEO.pred).length; } finally { G = antes; } }
+  ajustarStatus(antes); try { return viajes.filter(enGlobal).length; } finally { G = antes; } }
 // "Foco: todos" cuenta solo los viajes que tienen foco (los cancelados no): así suma lo mismo que sus opciones
-const conFoco = () => { const antes = G; G = {...G, foco: ''}; try { return viajes.filter(v => enGlobal(v) && focoDe(v)).length; } finally { G = antes; } };
+const conFoco = () => { const antes = G; G = {...G, foco: ''};
+  try { return FILTRO_CONTEO ? FILTRO_CONTEO.lista.filter(x => { const v = viajePorId(x.id); return FILTRO_CONTEO.pred(x) && !!v && !!focoDe(v); }).length : viajes.filter(v => enGlobal(v) && focoDe(v)).length; } finally { G = antes; } };
 // lo que muestran las listas (tarjetas, tabla, motonaves) y el "Mostrando N"
 const visibles = () => viajes.filter(enGlobal);
 // indicadores, alertas y programación: sin cancelados, salvo que se pidan con STATUS "Cancelados"
@@ -4736,7 +4753,9 @@ function ajustarStatus(antes){
 
 /* ---------- barra de filtros global ---------- */
 const porOp = () => viajes.filter(v=>(!G.op || v.operacion===G.op) && enListas(v));
-function chipsGlobales(){
+// opc.sinStatus (Resumen al cliente): sin la lista de STATUS, como Tráfico; la ventana ya separa abiertos y cerrados
+function chipsGlobales(opc = {}){
+  if (!TEXTO_MEMO) return conMemoTexto(() => chipsGlobales(opc));
   // cada opción muestra cuántos viajes se verían al elegirla, con los demás filtros como están (igual en todas las listas)
   const sel = (k, titulo, ops) => `<select class="gsel ${G[k]?'on':''}" data-gsel="${k}" aria-label="${titulo}">${ops.map(([val, txt, cnt])=>`<option value="${esc(val)}" ${G[k]===val?'selected':''}>${titulo}: ${esc(txt)} · ${cnt}</option>`).join('')}</select>`;
   // la operación ya no va como lista: es la barra de pestañas (Nacional · IMPO · EXPO) de arriba, como en la Bandeja (7-nov)
@@ -4749,7 +4768,7 @@ function chipsGlobales(){
       return op(FOCO_OPS) + '<option disabled>──────────</option>' + FOCOS.map(op).join('') + '<option disabled>──────────</option>' + op(FOCO_CANCELADOS); })()}</select>`)
     // reunión diaria con Reckitt (reunion.js): los viajes con algún paso hoy, mañana o pasado mañana, ordenados por fecha
     + sel('dia', '📆 Reunión', [['', 'todos los días', cuentaCon({dia:''})], ...REUNION_OPS.map(([k, t]) => [k, t, cuentaCon({dia:k})])])
-    + sel('sit', 'STATUS', [...situacionesPresentes().map(s=>[s, PLURAL[s]||s, cuentaCon({sit:s})]), ['', 'Todos', cuentaCon({sit:''})]])
+    + (opc.sinStatus ? '' : sel('sit', 'STATUS', [...situacionesPresentes().map(s=>[s, PLURAL[s]||s, cuentaCon({sit:s})]), ['', 'Todos', cuentaCon({sit:''})]]))
     + mesSel(['mes', '📅 Ejecutado', mesDe, 'Mes del llenado (EXPO) o de la entrega en bodega (IMPO), la fecha que tiene hoy'])
     + `${window.MODO_CLIENTE ? '' : `<select class="gsel ${G.fact?'on':''}" data-gsel="fact" aria-label="Facturación"><option value="">Facturación: todos · ${cuentaCon({fact:''})}</option>${ETAPAS_FACTURACION.map(x=>`<option value="${esc(x)}" ${G.fact===x?'selected':''}>${esc(x)} · ${cuentaCon({fact:x})}</option>`).join('')}</select>`}
     ${FILTROS_LISTA.map(([k, campo, titulo, vacio]) => {
@@ -4766,6 +4785,7 @@ function verNuevos(){
   render();
 }
 function renderGbar(){
+  if (!TEXTO_MEMO) return conMemoTexto(renderGbar);
   document.documentElement.style.setProperty('--hh', document.querySelector('header').offsetHeight + 'px');
   // 7-nov: Modo tabla / Modo lean pasa al encabezado, al lado del tema (la barra queda solo con filtros); arriba de los filtros,
   // las pestañas de operación como en la Bandeja: Nacional · Importaciones · Exportaciones (+ Todas); la misma operación en las dos
@@ -9309,66 +9329,153 @@ $('#comEnviar').onclick = () => {
 /* ---------- resumen-cliente.js · 📨 Resumen al cliente: elegir los viajes, probar y enviar ---------- */
 // Capa: pantalla (solo el equipo). El status de los viajes ya no le sale solo a Reckitt (Código.gs AVISO_CLIENTE.revisar): aquí se
 // ven los viajes que irían (con algún paso hoy, un aviso de hito en cola, en curso o del mismo booking de otro marcado; ya marcados) y los demás abiertos para agregarlos.
-// Buscador arriba de la lista (booking, pedido, destino, viaje, solicitante, etapa): filtra las dos listas y "Marcar los encontrados".
+// Arriba de la lista, desde el 10-dic, la barra de filtros de Torre de Control (ver abajo); antes era un buscador propio con "Marcar los encontrados".
 // Destinatarios: casillas con la lista de Código.gs DESTINATARIOS_RESUMEN (el Equipo ETP va en copia); se recuerda la última
 // elección en este navegador. "Enviar prueba" lo manda solo a calidad@ (sin copias, dice a quién iría; no marca la cola); "Enviar al
 // cliente" lo manda a los elegidos. El correo no lleva enlaces (Cliente.gs). Datos: GET ?que=resumenCliente (vistaResumenCliente_);
 // envío: doPost 'resumenCliente' {viajes, para (claves), usuario, prueba}.
+// 10-dic (pedido del usuario: «no permite deseleccionar todos, o filtrar para encontrar rápidamente, debe tener los mismos filtros que
+// torre de control»; «Sí, como el mockup»): arriba de la lista, las pestañas de operación y la barra de filtros de Torre de Control
+// (filtros.js chipsGlobales, el MISMO G: lo que se filtra aquí queda en Torre de Control y la ventana abre con lo que allá esté), sin
+// STATUS (la ventana ya separa abiertos y cerrados); los números de cada filtro cuentan los viajes de esta ventana. «☑ Marcar los N que
+// se ven», «☐ Desmarcar todos (N)» y, al pie, cuántos marcados no se ven por los filtros (van igual en el correo) con «Ver los marcados».
+// Las marcas viven en RC_MARCA, no en la pantalla: filtrar o repintar no las pierde. Reemplaza el buscador propio y «Marcar los encontrados».
 let RES_CLI = null;
+let RC_MARCA = new Set();
 let RC_NONCE = '';   // 30-nov: una ventana abierta = un envío por contenido (uidCorreo, base.js)
+let RC_CARGA = 0;          // cada apertura tiene su número: la respuesta tardía de una apertura anterior no pinta ni borra
+let RC_ENVIANDO = false;   // mientras se envía, ningún repintado vuelve a activar los botones
+let RC_FIRMA = '';         // los filtros (sin operación) con que se abrieron los grupos plegados por última vez
+let RC_DEJADOS = new Set();   // los de hoy que al abrir NO se marcaron porque los filtros los escondían
+// todos los viajes de la ventana, una vez cada uno (en el orden de la lista)
+const filasResCli = () => { if (!RES_CLI) return []; const vistos = new Set();
+  return [...RES_CLI.grupos.flatMap(g => g.viajes), ...(RES_CLI.otros || []), ...(RES_CLI.cerrados || [])].filter(x => !vistos.has(x.id) && vistos.add(x.id)); };
+const abiertaResCli = () => !!RES_CLI && $('#ovResCli').classList.contains('open');
+// ¿el viaje de la lista pasa los filtros? Los de Torre de Control (enGlobal) sin STATUS; un viaje que el tablero no tiene (o cancelado), solo por
+// la operación y el buscador. Cada palabra de Buscar vale si está en lo que muestra la fila (Ahora, «va por», ref…, como el buscador de
+// antes) o en los datos del viaje (placa, contenedor…, como en Torre de Control)
+function enFiltroResCli(x, porId){
+  // porId: el mapa de viajes de la barra; .filter(enFiltroResCli) pasa la posición en su lugar, que no es un mapa
+  const v = porId instanceof Map ? porId.get(x.id) : viajePorId(x.id), antes = G, q = minus(G.q || '').split(/\s+/).filter(Boolean);
+  const t = minus([x.id, x.operacion, x.ref, x.destino, x.solicitante, x.ahora, ...(x.hoy || []), ...(x.avisos || []), x.motivo].join(' '));
+  G = {...G, sit: '', q: ''};
+  try {
+    if (v && !v.padre && !cancelado(v)) return enGlobal(v) && q.every(w => t.includes(w) || (G = {...G, q: w}, enTexto(v)));
+    return (!G.op || x.operacion === G.op) && q.every(w => t.includes(w)) && !Object.keys(FILTROS_INICIO).some(k => !['op', 'sit', 'q'].includes(k) && String(G[k] || ''));
+  } finally { G = antes; }
+}
+const filtrosResCli = () => Object.keys(FILTROS_INICIO).some(k => !['op', 'sit'].includes(k) && String(G[k] || '').trim());
+function barraResCli(){
+  if (!TEXTO_MEMO) return conMemoTexto(barraResCli);   // filtros.js: el texto de cada viaje para Buscar, una vez
+  const porId = new Map(viajes.map(v => [v.id, v])), pasa = x => enFiltroResCli(x, porId);
+  const F = filasResCli(), cuenta = c => { const antes = G; G = {...G, ...c}; try { return F.filter(pasa).length; } finally { G = antes; } };
+  let chips = ''; FILTRO_CONTEO = {lista: F, pred: pasa};
+  try { chips = chipsGlobales({sinStatus: true}); } finally { FILTRO_CONTEO = null; }
+  const vis = F.filter(pasa).length, k = alaVistaResCli().length, tab = ([o, t], grande) => `<button type="button" class="bj-op ${grande ? 'grande' : 'chica'} ${G.op === o ? 'on' : ''}" data-gop="${o}">${typeof textoOp === 'function' ? textoOp(o, t) : t} <span class="bj-opn">${cuenta({op: o})}</span></button>`;   // textoOp: nombre corto en el celular, como en Torre de Control
+  $('#rcFiltros').innerHTML = `<div class="bj-ops rc-ops">${[['NACIONAL', 'Operación nacional'], ['IMPO', 'Importaciones'], ['EXPO', 'Exportaciones']].map(x => tab(x, true)).join('')}<div class="bj-ops-chicas">${tab(['', 'Todas'])}</div></div>
+    <div class="rc-filtros">${chips}</div>
+    <div class="rc-acc"><button type="button" class="btn" data-rc-acc="marcar" title="Marca los viajes que se ven en la lista con estos filtros (los de un grupo plegado, «otros» o «cerrados», solo si lo abre)">${txtMarcarResCli(k)}</button>
+      <button type="button" class="btn" data-rc-acc="desmarcar" title="Quita todas las marcas, también las de los viajes que los filtros esconden">${txtDesmarcarResCli()}</button>
+      <span class="sub"><b>${vis}</b> de ${F.length} pasan los filtros<span data-rc-pleg>${txtPlegResCli(vis, k)}</span>${filtrosResCli() ? ' · <button type="button" class="link" data-rc-acc="limpiar">Limpiar filtros</button>' : ''} · los mismos filtros de Torre de Control</span></div>`;
+}
+const txtMarcarResCli = k => `☑ Marcar los ${k} que se ven`;
+const txtDesmarcarResCli = () => `☐ Desmarcar todos (${RC_MARCA.size})`;
+// «Marcar los K que se ven» no cuenta los grupos plegados: el resumen dice cuántos de los que pasan los filtros están plegados
+const txtPlegResCli = (vis, k) => vis > k ? ` (${vis - k} en grupos plegados)` : '';
+// marcar una casilla o abrir un grupo solo cambia el texto de los dos botones (no se vuelve a armar la barra)
+function botonesResCli(){
+  const m = document.querySelector('#rcFiltros [data-rc-acc="marcar"]'), d = document.querySelector('#rcFiltros [data-rc-acc="desmarcar"]'), p = document.querySelector('#rcFiltros [data-rc-pleg]');
+  const k = alaVistaResCli().length, vis = new Set([...document.querySelectorAll('#rcLista .rc-fila:not(.hidden) [data-rc]')].map(i => i.dataset.rc)).size;
+  if (m) m.textContent = txtMarcarResCli(k); if (d) d.textContent = txtDesmarcarResCli(); if (p) p.textContent = txtPlegResCli(vis, k);
+}
+// los filtros que abren «otros» y «cerrados»: todos menos la operación y STATUS
+const firmaResCli = () => Object.keys(FILTROS_INICIO).filter(k => !['op', 'sit'].includes(k)).map(k => String(G[k] || '').trim()).join('|');
+// filtra las filas sin repintarlas (las marcas quedan) y pone en cada grupo cuántos se ven
+function filtrarResCli(){
+  if (!TEXTO_MEMO) return conMemoTexto(filtrarResCli);
+  const F = new Map(filasResCli().map(x => [x.id, x])), porId = new Map(viajes.map(v => [v.id, v]));
+  // al buscar o filtrar también se miran «otros» y «cerrados», pero solo cuando el usuario CAMBIA un filtro (no en cada repintado del
+  // tablero, que volvía a abrir el grupo que el usuario había plegado)
+  const firma = firmaResCli(), abrir = filtrosResCli() && firma !== RC_FIRMA; RC_FIRMA = firma;
+  document.querySelectorAll('#rcLista .rc-fila').forEach(f => { const x = F.get(f.querySelector('[data-rc]').dataset.rc); f.classList.toggle('hidden', !!x && !enFiltroResCli(x, porId)); });
+  document.querySelectorAll('#rcLista [data-rc-grupo]').forEach(g => { const t = g.querySelectorAll('.rc-fila').length, n = g.querySelectorAll('.rc-fila:not(.hidden)').length;
+    const c = g.querySelector('[data-rc-n]'); if (c) c.textContent = n === t ? String(t) : `${n} de ${t}`;
+    if (g.tagName === 'DETAILS' && abrir && n) g.open = true; });
+}
+// los que de verdad se ven: pasan los filtros y su grupo está abierto (un grupo plegado no se marca sin verlo)
+const alaVistaResCli = () => [...new Set([...document.querySelectorAll('#rcLista .rc-fila:not(.hidden)')].filter(f => { const d = f.closest('details'); return !d || d.open; })
+  .map(f => f.querySelector('[data-rc]').dataset.rc))];
+function refrescarResCli(){ if (!abiertaResCli()) return; filtrarResCli(); barraResCli(); contarResCli(); }
 async function abrirResumenCliente(){
-  RC_NONCE = nonceVentana('rc');
+  const mia = ++RC_CARGA;
+  RC_NONCE = nonceVentana('rc'); RES_CLI = null; RC_MARCA = new Set(); RC_DEJADOS = new Set(); $('#rcFiltros').innerHTML = '';
   $('#rcLista').innerHTML = '<p class="sub">Cargando los viajes…</p>'; $('#rcPara').textContent = ''; $('#ovResCli').classList.add('open');
   // mientras carga (5 a 15 s en el celular) no se puede enviar: antes los botones se veían activos y al presionarlos no pasaba nada
   $('#rcPrueba').disabled = $('#rcEnviar').disabled = true; $('#rcN').textContent = 'Cargando… los botones se activan al terminar'; pintarHistResCli();
   try {
     const j = await (await fetch(CFG.SHEETS_API_URL + '?formato=json&que=resumenCliente&clave=' + encodeURIComponent(claveActual()))).json();
+    if (mia !== RC_CARGA) return;   // la ventana se cerró y se volvió a abrir: esta respuesta es de la apertura anterior
     if (!j.ok) throw new Error(j.error || 'error');
     RES_CLI = j; pintarResumenCliente();
-  } catch(e) { $('#rcLista').innerHTML = `<p class="missing">No se pudo cargar: ${esc(e.message)}</p>`; }
+  } catch(e) {
+    if (mia !== RC_CARGA) return;
+    // sin lista no queda nada marcado ni se puede enviar (las marcas viven en RC_MARCA, no en la pantalla)
+    RES_CLI = null; RC_MARCA = new Set(); $('#rcFiltros').innerHTML = ''; $('#rcN').textContent = 'No hay lista: cierre y vuelva a abrir';
+    $('#rcLista').innerHTML = `<p class="missing">No se pudo cargar: ${esc(e.message)}</p>`;
+  }
 }
 function filaResCli(x, marcado){
-  const por = [x.hoy && x.hoy.length && 'hoy: ' + x.hoy.join(', '), x.avisos && x.avisos.length && 'aviso: ' + x.avisos.join(' · '), x.motivo].filter(Boolean).join(' · ');
-  const texto = minus([x.id, x.operacion, x.ref, x.destino, x.solicitante, x.ahora, por].join(' '));   // lo que encuentra el buscador
   // 7-nov ("deberia mostrar ultima actualizacion y ultimo comentario para que el cliente realmente vea lo que esta pasando"): la
   // etapa de hoy y el comentario que le llega al cliente (dominio comentarioViaje, el mismo del correo y de la tarjeta). El aviso en
   // cola (escrito cuando se guardó la fecha) ya no se muestra como estado: solo dice por qué el viaje está en la lista
   const v = viajePorId(x.id), n = v && ultimaNovedad(v);
   const com = n ? `${n.tipo === 'Hecho' ? '✅' : '💬'} ${esc(textoNovedad(n))} <span class="sub">· ${esc(haceCuanto(fechaLocal(n.fecha)))}${n.usuario && n.tipo !== 'Hecho' ? ' · ' + esc(n.usuario) : ''}</span>` : '<span class="sub">Sin comentario: le llega solo la etapa</span>';
   const porque = [x.hoy && x.hoy.length && 'paso hoy', x.avisos && x.avisos.length && 'aviso en cola', x.motivo].filter(Boolean).join(' · ');
-  return `<label class="rc-fila" data-buscar="${esc(texto)}"><input type="checkbox" data-rc="${esc(x.id)}" ${marcado ? 'checked' : ''}>
+  return `<label class="rc-fila"><input type="checkbox" data-rc="${esc(x.id)}" ${marcado ? 'checked' : ''}>
     <span><b>${esc(x.operacion)} · ${esc([x.ref, x.destino].filter(Boolean).join(' · ') || x.id)}</b> <span class="sub">${esc(x.id)} · ${esc(x.solicitante || '')}${porque ? ' · va por: ' + esc(porque) : ''}</span><br>
     <span>Ahora: <b>${esc(x.ahora || (v && v.estado) || '')}</b></span><br><span class="rc-com">${com}</span></span></label>`;
 }
 const paraGuardado = () => { try { return JSON.parse(localStorage.getItem('rkt-rc-para') || 'null'); } catch(e) { return null; } };
 function pintarResumenCliente(){
   const R = RES_CLI, cand = R.grupos.flatMap(g => g.viajes), prev = paraGuardado();
+  // como antes, los de hoy van marcados, pero SOLO los que se ven con los filtros con que se abre (la pestaña de operación casi siempre
+  // está en IMPO, EXPO o Nacional): nada sale en el correo sin haberse visto marcado. Los demás de hoy quedan sin marcar y el pie lo dice
+  const pasa = conMemoTexto(() => { const porId = new Map(viajes.map(v => [v.id, v])); return new Set(cand.filter(x => enFiltroResCli(x, porId)).map(x => x.id)); });
+  RC_MARCA = new Set(cand.map(x => x.id).filter(id => pasa.has(id))); RC_DEJADOS = new Set(cand.map(x => x.id).filter(id => !pasa.has(id)));
+  RC_FIRMA = firmaResCli();   // los filtros que ya traía Torre de Control no abren «otros» ni «cerrados»
   $('#rcPara').innerHTML = '<b>Enviar a:</b><div class="rc-para">' + (R.destinatarios || []).map(d => `<label title="${esc(d.correos.join(', '))}"><input type="checkbox" data-rc-para="${esc(d.k)}" ${(prev ? prev.includes(d.k) : d.porDefecto) ? 'checked' : ''}> ${esc(d.nombre)}</label>`).join('') + '</div>';
-  $('#rcLista').innerHTML = `<div class="rc-buscar"><input id="rcBuscar" placeholder="Buscar por booking, pedido, destino, viaje, solicitante…" autocomplete="off">
-      <button type="button" class="btn" id="rcMarcar" title="Marca todos los viajes que muestra la búsqueda">Marcar los encontrados</button></div>`
-    + (cand.length ? `<h4 style="margin:8px 0 4px">Paso hoy, aviso pendiente, en curso o mismo booking · ${cand.length}</h4>${cand.map(x => filaResCli(x, true)).join('')}`
+  const fila = x => filaResCli(x, RC_MARCA.has(x.id));
+  $('#rcLista').innerHTML = (cand.length ? `<div data-rc-grupo><h4 style="margin:8px 0 4px">Paso hoy, aviso pendiente, en curso o mismo booking · <span data-rc-n>${cand.length}</span></h4>${cand.map(fila).join('')}</div>`
       : '<p class="sub">Hoy ningún viaje tiene pasos ni avisos pendientes.</p>')
-    + (R.otros.length ? `<details style="margin-top:10px"><summary><b>Agregar otros viajes abiertos · ${R.otros.length}</b></summary>${R.otros.map(x => filaResCli(x, false)).join('')}</details>` : '')
+    + ((R.otros || []).length ? `<details data-rc-grupo style="margin-top:10px"><summary><b>Agregar otros viajes abiertos · <span data-rc-n>${R.otros.length}</span></b></summary>${R.otros.map(fila).join('')}</details>` : '')
     // 5-nov: también se pueden mandar viajes cerrados (los de los últimos 45 días, el más reciente primero; Cliente.gs vistaResumenCliente_)
-    + ((R.cerrados || []).length ? `<details style="margin-top:10px"><summary><b>Agregar viajes cerrados (últimos 45 días) · ${R.cerrados.length}</b></summary>${R.cerrados.map(x => filaResCli(x, false)).join('')}</details>` : '');
-  contarResCli();
+    + ((R.cerrados || []).length ? `<details data-rc-grupo style="margin-top:10px"><summary><b>Agregar viajes cerrados (últimos 45 días) · <span data-rc-n>${R.cerrados.length}</span></b></summary>${R.cerrados.map(fila).join('')}</details>` : '');
+  refrescarResCli();
 }
-// buscador: muestra solo los viajes que contienen todas las palabras escritas (los marcados no se pierden: solo se ocultan)
-function filtrarResCli(){
-  const q = minus($('#rcBuscar').value).split(/\s+/).filter(Boolean);
-  document.querySelectorAll('#rcLista .rc-fila').forEach(f => f.classList.toggle('hidden', !q.every(w => f.dataset.buscar.includes(w))));
-  if (q.length) document.querySelectorAll('#rcLista details').forEach(d => { d.open = true; });   // la búsqueda también mira "otros" y "cerrados"
+// lo que va en el correo: los marcados, en el orden de la lista (también los que los filtros esconden: el pie lo dice)
+const elegidosResCli = () => filasResCli().map(x => x.id).filter(id => RC_MARCA.has(id));
+const ocultosResCli = () => { const vis = new Set([...document.querySelectorAll('#rcLista .rc-fila:not(.hidden) [data-rc]')].map(i => i.dataset.rc)); return elegidosResCli().filter(id => !vis.has(id)); };
+// «Ver los marcados»: quita los filtros y pasa a «Todas» (como la pestaña de arriba, la Bandeja queda en la misma operación)
+function verMarcadosResCli(){
+  Object.assign(G, {...FILTROS_INICIO, op: ''});   // Torre de Control vuelve a como arranca (Abiertos), en Todas
+  if (typeof bandejaOp !== 'undefined') { bandejaOp = ''; try { localStorage.setItem('bandejaOp', ''); } catch(x) {} }
+  render();
 }
-const elegidosResCli = () => [...document.querySelectorAll('#rcLista [data-rc]:checked')].map(i => i.dataset.rc);
 const paraResCli = () => [...document.querySelectorAll('#rcPara [data-rc-para]:checked')].map(i => i.dataset.rcPara);
 const nombresPara = () => [...document.querySelectorAll('#rcPara [data-rc-para]:checked')].map(i => i.parentElement.textContent.trim());
 function contarResCli(){
-  const n = elegidosResCli().length, p = paraResCli().filter(k => k !== 'etp').length;
+  // sin lista (cargando o carga fallida) nada reactiva los botones ni borra el aviso de #rcN (p. ej. el fin de un envío anterior)
+  if (!RES_CLI) { $('#rcEnviar').disabled = $('#rcPrueba').disabled = true; return; }
+  const n = elegidosResCli().length, p = paraResCli().filter(k => k !== 'etp').length, o = ocultosResCli().length;
+  // los de hoy que no se marcaron al abrir porque los filtros los escondían (mientras sigan sin marcar)
+  const sm = [...RC_DEJADOS].filter(id => !RC_MARCA.has(id)), s = sm.length, visD = new Set([...document.querySelectorAll('#rcLista .rc-fila:not(.hidden) [data-rc]')].map(i => i.dataset.rc));
+  const sOcultos = sm.some(id => !visD.has(id));   // «Ver todos» solo si alguno sigue escondido
   // con los botones apagados se dice por qué (antes solo se veían grises y "no hacían nada")
-  $('#rcN').textContent = `${n} viaje${n === 1 ? '' : 's'} · ${p} destinatario${p === 1 ? '' : 's'} de Reckitt${!n ? ' · marque al menos un viaje' : !p ? ' · para enviar al cliente marque al menos un destinatario' : ''}`;
+  // 10-dic: y cuántos marcados esconden los filtros (van igual en el correo), con «Ver los marcados»
+  $('#rcN').innerHTML = `${n} viaje${n === 1 ? '' : 's'} marcado${n === 1 ? '' : 's'}${o ? ` · <b style="color:var(--warn)">${o} no se ve${o === 1 ? '' : 'n'} por los filtros y va${o === 1 ? '' : 'n'} igual en el correo</b> <button type="button" class="link" data-rc-acc="ver">Ver los marcados</button>` : ''}${s ? ` · ${s} de hoy quedaron sin marcar porque no se veían al abrir${sOcultos && !o ? ' <button type="button" class="link" data-rc-acc="ver">Ver todos</button>' : ''}` : ''} · ${p} destinatario${p === 1 ? '' : 's'} de Reckitt${!n ? ' · marque al menos un viaje' : !p ? ' · para enviar al cliente marque al menos un destinatario' : ''}`;
   // los botones ya no se apagan por falta de datos (5-nov: apagados se veían iguales y "no hacían nada"): al presionar, el
   // indicador de abajo dice qué falta. Solo se apagan mientras carga la lista o mientras se envía
-  $('#rcEnviar').disabled = $('#rcPrueba').disabled = false;
+  $('#rcEnviar').disabled = $('#rcPrueba').disabled = RC_ENVIANDO;   // 10-dic: mientras se envía, un filtro o una marca no los reactiva
 }
 // indicador debajo de los botones: cada vez que se presiona queda una línea con la hora y el resultado (las últimas 6 de esta sesión),
 // para saber si se presionó, si salió o por qué no
@@ -9392,8 +9499,9 @@ async function enviarResCli(prueba){
   // sin nombre: se abre "Ingresar como" (base.js) y se vuelve a presionar; nada de prompt()/confirm(), que el celular puede bloquear
   const usuario = pedirUsuario(); if (!usuario) return cambiarResCli(x, '✖ no se envió: elija quién es (Ingresar como) y vuelva a presionar', 'mal');
   try { localStorage.setItem('rkt-rc-para', JSON.stringify(para)); } catch(e){}
-  if (!prueba && !await preguntarSiNo(`¿Enviar a Reckitt el status de ${viajesSel.length} viaje${viajesSel.length === 1 ? '' : 's'}?\n\nPara: ${nombresPara().join(', ')}`, 'Sí, enviar')) return cambiarResCli(x, 'cancelado', 'nada');
-  const b = prueba ? $('#rcPrueba') : $('#rcEnviar'), txt = b.textContent; b.disabled = true; b.textContent = 'Enviando…';
+  const oc = ocultosResCli().length;   // 10-dic: si los filtros esconden marcados, se dice antes de enviar
+  if (!prueba && !await preguntarSiNo(`¿Enviar a Reckitt el status de ${viajesSel.length} viaje${viajesSel.length === 1 ? '' : 's'}?${oc ? `\n\n${oc} de ellos no se ve${oc === 1 ? '' : 'n'} ahora por los filtros.` : ''}\n\nPara: ${nombresPara().join(', ')}`, 'Sí, enviar')) return cambiarResCli(x, 'cancelado', 'nada');
+  const b = prueba ? $('#rcPrueba') : $('#rcEnviar'), txt = b.textContent; RC_ENVIANDO = true; $('#rcEnviar').disabled = $('#rcPrueba').disabled = true; b.textContent = 'Enviando…';
   cambiarResCli(x, `enviando ${viajesSel.length} viaje${viajesSel.length === 1 ? '' : 's'}…`, 'va');
   try {
     if (!prueba) envioSinRespuesta('rc', RC_NONCE);
@@ -9404,16 +9512,27 @@ async function enviarResCli(prueba){
     const ok = prueba ? `✓ enviada a ${j.para} (${j.viajes} viaje${j.viajes === 1 ? '' : 's'}): revise Recibidos`
       : `${j.repetido ? '✓ ya se había enviado (no se mandó otra vez)' : '✓ enviado a Reckitt'} (${j.viajes} viaje${j.viajes === 1 ? '' : 's'}) · ${(j.para || []).join(', ')}`;
     cambiarResCli(x, ok, 'ok'); toast(que + ' ' + ok);
-    if (!prueba) setTimeout(() => $('#ovResCli').classList.remove('open'), 4000);
+    if (!prueba) { const carga = RC_CARGA; setTimeout(() => { if (carga === RC_CARGA) $('#ovResCli').classList.remove('open'); }, 4000); }   // no cierra una apertura nueva
   } catch(e) { cambiarResCli(x, '✖ no se envió: ' + e.message, 'mal'); toast('No se envió: ' + e.message); }
-  finally { b.textContent = txt; contarResCli(); }
+  finally { RC_ENVIANDO = false; b.textContent = txt; contarResCli(); }
 }
 $('#btnResCli').onclick = abrirResumenCliente;
 $('#rcCerrar').onclick = () => $('#ovResCli').classList.remove('open');
-$('#rcLista').addEventListener('change', contarResCli);
-$('#rcLista').addEventListener('input', e => { if (e.target.id === 'rcBuscar') filtrarResCli(); });
-$('#rcLista').addEventListener('click', e => { if (e.target.id !== 'rcMarcar') return;
-  document.querySelectorAll('#rcLista .rc-fila:not(.hidden) [data-rc]').forEach(i => { i.checked = true; }); contarResCli(); });
+// cada casilla cambia la marca (RC_MARCA); el mismo viaje en dos grupos queda igual en los dos
+$('#rcLista').addEventListener('change', e => { const i = e.target.closest('[data-rc]'); if (!i) return;
+  if (i.checked) RC_MARCA.add(i.dataset.rc); else RC_MARCA.delete(i.dataset.rc);
+  RC_DEJADOS.delete(i.dataset.rc);   // ya lo vio y decidió: el pie no vuelve a contarlo como «no se veía al abrir»
+  document.querySelectorAll('#rcLista [data-rc]').forEach(x => { if (x.dataset.rc === i.dataset.rc) x.checked = i.checked; });
+  botonesResCli(); contarResCli(); });
+// botones de la barra y del pie: marcar los que se ven, desmarcar todos, limpiar filtros, ver los marcados
+$('#ovResCli').addEventListener('click', e => { const b = e.target.closest('[data-rc-acc]'); if (!b) return; const a = b.dataset.rcAcc;
+  if (a === 'marcar') alaVistaResCli().forEach(id => { RC_MARCA.add(id); RC_DEJADOS.delete(id); });
+  if (a === 'desmarcar') { RC_MARCA.clear(); RC_DEJADOS.clear(); }   // quitó todo a propósito: no queda nada «sin marcar por los filtros»
+  if (a === 'marcar' || a === 'desmarcar') { document.querySelectorAll('#rcLista [data-rc]').forEach(i => { i.checked = RC_MARCA.has(i.dataset.rc); }); botonesResCli(); return contarResCli(); }
+  if (a === 'limpiar') return limpiarFiltrosTrafico();   // trafico.js: quita los filtros sin cambiar de pestaña
+  if (a === 'ver') return verMarcadosResCli(); });
+// abrir o plegar «otros» / «cerrados» cambia cuántos se ven (el evento toggle no sube: se escucha en captura)
+$('#rcLista').addEventListener('toggle', () => { if (abiertaResCli()) botonesResCli(); }, true);
 $('#rcPara').addEventListener('change', contarResCli);
 $('#rcPrueba').onclick = () => enviarResCli(true);
 $('#rcEnviar').onclick = () => enviarResCli(false);
@@ -10189,7 +10308,7 @@ montarDevolucion();
 // Al recargar guarda la vista, el modo, los filtros y el punto de la página (sessionStorage rkt-estado) e inicio.js los devuelve:
 // se ve igual que antes. La dirección nueva (?v=<nueva>) evita la copia guardada del navegador y de GitHub Pages. La sesión
 // "Ingresar como" se conserva. En la copia local sin publicar (app/index.html) no hace nada.
-const VERSION_TABLERO = '7290955fb2';
+const VERSION_TABLERO = '9db66a3991';
 const REVISAR_VERSION_MIN = 5;
 const ocupado = () => !!document.querySelector('.ov.open, #chat.open') || !!($('#mNCambios') && $('#mNCambios').textContent);
 // lo que se ve ahora (vista, modo, filtros, punto de la página), para dejarlo igual después de recargar (inicio.js restaurarEstado)
@@ -11613,7 +11732,7 @@ let tBusca;
 document.addEventListener('input', e => {
   const s = e.target.closest('[data-gq]'); if (!s) return;
   const antes = {...G}; G.q = s.value; ajustarStatus(antes);
-  const donde = s.closest('#gViajes') ? '#gViajes' : '#gbar';
+  const donde = s.closest('#rcFiltros') ? '#rcFiltros' : s.closest('#gViajes') ? '#gViajes' : '#gbar';   // #rcFiltros: 📨 Resumen al cliente
   clearTimeout(tBusca);
   tBusca = setTimeout(() => {
     const pos = s.selectionStart;
@@ -13111,7 +13230,8 @@ if ($('#tbl')) new MutationObserver(anotarTabla).observe($('#tbl'), {childList: 
 /* ---------- inicio.js · arranque del tablero ---------- */
 // Capa: pantalla. render() repinta todas las vistas; carga los datos (datos.js), pide "Ingresar como" al equipo (base.js) y atiende
 // los enlaces de los correos (?viaje=, ?vista=, ?area=, ?usuario=). Se carga de último.
-function render(){ pintarSugerencias(); pintarPreguntas(); renderGbar(); renderBandeja(); renderLean(); renderTrafico(); renderErrores(); renderAcciones(); renderKpis(); renderChartDias(); renderChartEstados(); renderChartPais(); renderChartMix(); renderAlertas(); renderProximos(); renderFeed(); renderChips(); renderTabla(); renderMotonaves(); }
+function render(){ pintarSugerencias(); pintarPreguntas(); renderGbar(); renderBandeja(); renderLean(); renderTrafico(); renderErrores(); renderAcciones(); renderKpis(); renderChartDias(); renderChartEstados(); renderChartPais(); renderChartMix(); renderAlertas(); renderProximos(); renderFeed(); renderChips(); renderTabla(); renderMotonaves();
+  if (typeof refrescarResCli === 'function') refrescarResCli(); }   // 📨 Resumen al cliente abierto: sus filtros son los mismos (resumen-cliente.js)
 // pantalla de acceso cuando la página trae los datos de la hoja con clave
 const sinAlmacenamiento = () => { try { localStorage.setItem('rkt-t', '1'); localStorage.removeItem('rkt-t'); return false; } catch(e) { return true; } };
 function pedirClave(errada){
