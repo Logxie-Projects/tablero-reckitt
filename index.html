@@ -4134,7 +4134,14 @@ function ahoraBogota(){
   return {fecha: `${p.year}-${p.month}-${p.day}`, min, hhmm: `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`, dia: p.weekday};
 }
 // enlace de WhatsApp con el mensaje listo (sin número: WhatsApp pide elegir el chat o el grupo)
-const waLink = (tel, texto) => `https://wa.me/${String(tel || '').replace(/\D/g, '')}?text=${encodeURIComponent(texto || '')}`;
+// 9-dic (pedido del usuario: «al abrir WhatsApp y WhatsApp Web hay demoras», «que abra el contacto»): con número, en el computador va
+// directo al chat en WhatsApp Web (web.whatsapp.com/send). wa.me pasaba antes por una página intermedia de WhatsApp (api.whatsapp.com) que
+// pedía uno o dos clics más antes de cargar WhatsApp Web. En el celular wa.me abre la app en ese chat. Un celular de 10 dígitos (3…) lleva
+// el 57 delante. La pestaña no se puede reusar: WhatsApp Web corta el vínculo con quien la abre (Cross-Origin-Opener-Policy).
+// (el iPad con iPadOS 13 o más se presenta como «Macintosh»: se reconoce porque es táctil)
+const esCelular = () => typeof navigator !== 'undefined' && (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '') || (/Macintosh/.test(navigator.userAgent || '') && navigator.maxTouchPoints > 1));
+const waLink = (tel, texto) => { const t = String(tel || '').replace(/\D/g, '').replace(/^(3\d{9})$/, '57$1'), q = encodeURIComponent(texto || '');
+  return t && !esCelular() ? `https://web.whatsapp.com/send?phone=${t}&text=${q}` : `https://wa.me/${t}?text=${q}`; };
 /* ---------- datos: la base en Google Sheets, por la API de Apps Script ---------- */
 // fondo: la pide el tablero solo (revisarCambios, refrescarFondo); si el servidor ya la está armando para otro, devuelve la anterior (viejo)
 // gpsAparte=1: este tablero pide el GPS aparte (?que=gps), así que el servidor le puede dar la carga en caché hasta 30 min (a los anteriores, 5). No se llama «c»: Google responde 400 a «?c=2» antes de llegar al script
@@ -4967,9 +4974,11 @@ async function marcarRevisadoAhora(k){
 // una marca, excepción o ronda cambió: se repinta la Bandeja, que es donde se ven
 const repintarTurno = () => { renderBandeja(); ajustarPestanaLlenado(); };   // 20-nov: la pestaña Llenado (llenado.js) solo existe en modo Gerencia
 // hitosDe (lo que pasa en el viaje en cada fecha) está en el dominio (dominio.js)
-// WhatsApp con el mensaje armado; el coordinador elige el contacto (la base aún no guarda el teléfono del conductor)
-const waConductor = (v, pregunta) => waLink('', 
-  `Hola${v.conductor ? ' ' + v.conductor.split(' ')[0] : ''}, ${pregunta} · ${v.placa || ''} ${clavesBusqueda(v).slice(0, 1).map(([k, x]) => k + ' ' + x).join('')}`.trim());
+// WhatsApp con el mensaje armado. 9-dic (pedido del usuario: «que abra el contacto al que se le quiere enviar el mensaje»): si el conductor
+// tiene celular en el registro (registro.js conductorReg), abre su chat, como la tarjeta del viaje (lean.js telTarjeta); si no, como antes,
+// el coordinador elige el contacto
+const waConductor = (v, pregunta) => { const c = textoReal(v.conductor) && typeof conductorReg === 'function' ? conductorReg(v.conductor) : null, cel = celularCO(c && c.celular);
+  return waLink(cel ? '57' + cel : '', `Hola${v.conductor ? ' ' + v.conductor.split(' ')[0] : ''}, ${pregunta} · ${v.placa || ''} ${clavesBusqueda(v).slice(0, 1).map(([k, x]) => k + ' ' + x).join('')}`.trim()); };
 // placas y conductores que ya hicieron esa ruta (misma operación y destino), los más recientes primero
 function sugeridos(v){
   const destino = x => x.operacion === 'EXPO' ? x.pais : (x.bodega || x.destino);
@@ -9809,7 +9818,7 @@ montarDevolucion();
 // Al recargar guarda la vista, el modo, los filtros y el punto de la página (sessionStorage rkt-estado) e inicio.js los devuelve:
 // se ve igual que antes. La dirección nueva (?v=<nueva>) evita la copia guardada del navegador y de GitHub Pages. La sesión
 // "Ingresar como" se conserva. En la copia local sin publicar (app/index.html) no hace nada.
-const VERSION_TABLERO = '890f2ab40e';
+const VERSION_TABLERO = '781cb9b54d';
 const REVISAR_VERSION_MIN = 5;
 const ocupado = () => !!document.querySelector('.ov.open, #chat.open') || !!($('#mNCambios') && $('#mNCambios').textContent);
 // lo que se ve ahora (vista, modo, filtros, punto de la página), para dejarlo igual después de recargar (inicio.js restaurarEstado)
@@ -12293,8 +12302,13 @@ function armarBandeja(){
       acc: v ? botonesDato(v.id, P.length) : btnT('Ver en Llenar datos', 'data-b-prop="1"')}, v ? '' : 'Datos de viajes que no se encontraron');
   });
   // registro de vehículos y conductores (lo que falta para asignar): va en la tarjeta del viaje, bloque Falta
-  filasRegistro(vivos).forEach(x => { const v = padreDe(x.v); const h = filaRegistroHtml(x);
-    add(v, {b: 'falta', k: x.k, html: `Registro: ${h.titulo}<br><span class="sub">${h.detalle}</span>`, acc: btnT('Completar registro', `data-b-reg="${esc(x.k)}"`)}); });
+  // 9-dic (pedido del usuario: «aparece confirmar celular pero no está el botón»): la fila «Confirmar celular» lleva los botones de Mi
+  // turno (registro.js filaRegistroHtml: enviar la prueba por WhatsApp, «Respondió: es él» que la cierra y «No es él»); desde el 5-nov solo
+  // tenía «Completar registro», que abre los datos sin WhatsApp ni confirmación. Los data-t-ver los atiende manejarTurno (turno.js)
+  filasRegistro(vivos).forEach(x => { const v = padreDe(x.v); const h = filaRegistroHtml(x), celular = x.clase === 'V';
+    add(v, {b: 'falta', k: x.k, abierta: celular, hacer: celular ?'Confirme el celular del conductor: envíe la prueba y marque si respondió él' : '',
+      html: `Registro: ${h.titulo}<br><span class="sub">${h.detalle}</span>`,
+      acc: (celular ? h.acc.join('') : '') + btnT('Completar registro', `data-b-reg="${esc(x.k)}"`)}); });
   // 6 · Pedidos: el resto de las acciones (con viaje en su tarjeta; sin viaje, en "Pedidos sin viaje")
   B.filter(b => !usadas.has(b.id)).forEach(b => { const v = padreDe(viajeDeAccion(b));
     // programación nueva o cambio de fecha del cliente: a su tarjeta, arriba de todo y en rojo desde que llega
@@ -12420,8 +12434,9 @@ function renderBandeja(){
     vencida: e => `✖ La aprobación venció a las ${e.vence}: hay que resolverlo`, rechazada: e => `✖ Excepción rechazada por ${esc(e.aprobo?.usuario || 'Gerencia')}: hay que resolverlo`};
   const extra = i => (i.exc ? `<div class="sub tr-exc tr-exc-${i.exc.estado}">${EXC[i.exc.estado](i.exc)} · ${esc(i.exc.motivo)} (${esc(i.exc.usuario)} ${esc(i.exc.hora)})</div>` : '')
     + (excAbierta && excAbierta === i.k ? selectorMotivo(i.k) : '');
-  // "Falta" (lo menos urgente) va plegado en una línea: "Faltan 3 datos · ver"; se abre si es roja o si se filtra por Falta
-  const plegar = (i, h) => i.b !== 'falta' || i.roja || bandejaFiltro === 'falta' ? h
+  // "Falta" (lo menos urgente) va plegado en una línea: "Faltan 3 datos · ver"; se abre si es roja o si se filtra por Falta.
+  // 9-dic: «Confirmar celular» (i.abierta) no se pliega: es una acción con sus botones (WhatsApp y confirmar), no un dato que falta
+  const plegar = (i, h) => i.b !== 'falta' || i.roja || i.abierta || bandejaFiltro === 'falta' ? h
     : (n => `<details class="bj-plegado"><summary><span class="pill p-ok">Falta</span> Faltan ${n} dato${n === 1 ? '' : 's'} para el próximo paso <span class="sub">· ver</span></summary>${h}</details>`)(i.html.split('<br>').length);
   const accExc = i => i.rojaSinExc ? btnT('⚠ No se puede: excepción', `data-t-exc="${esc(i.k)}"`, 'Pide a Gerencia que apruebe dejarlo así; queda registrado con su nombre') : '';
   // entrar o salir del modo Gerencia también desde aquí (antes solo en Mi turno): aprobar excepciones, no bloquearse
