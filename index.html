@@ -1618,6 +1618,14 @@ const terminoTransporte = v => !urbanoPendiente(v) && (v.operacion==='EXPO' ? ['
 // fuera de ruta: el transporte terminó o el viaje se canceló; ya no hay vehículo al que hacerle seguimiento. El vehículo de una
 // importación que ya devolvió el vacío tampoco se sigue, aunque el viaje continúe por el urbano (ese es el vehículo del subviaje)
 const fueraDeRuta = v => terminoTransporte(v) || v.estado === 'Cancelado' || (v.operacion === 'IMPO' && v.estado === 'Vacío devuelto');
+// 9-dic (revisión, semana 2): los campos de un guardado que pueden mover la etapa del viaje (etapaOperacion) o darlo por terminado
+// (fueraDeRuta, admiteAsignacion_ del servidor): el vehículo, STATUS y Estado, la fecha de un paso (pasosDe), las tirillas y el soporte
+// de entrega (confirman el paso: confirmacion), la unidad (una carga LCL no devuelve vacío), los pasos confirmados y el viaje padre.
+// Una sola lista: el servidor solo recalcula lo de Despacho si el guardado trae alguno. La primera versión miraba solo vehículo, STATUS,
+// Estado y fechas, y guardar la tirilla de entrega ya no cerraba la asignación de un viaje que con ella quedaba terminado.
+// (El contenedor en la bodega de paso de un subviaje mueve la etapa del PADRE, que este guardado no recalcula, ni antes tampoco.)
+const CAMPOS_MUEVEN_ETAPA = ['placa', 'conductor', 'situacion', 'estado', 'tirillaEntrega', 'tirillaDevolucion', 'soporteEntrega', 'unidad', 'confirmados', 'padre'];
+const mueveEtapa = (v, cambios) => CAMPOS_MUEVEN_ETAPA.concat(pasosDe(v).map(p => p[0])).some(k => k in (cambios || {}));
 // lo que operaciones le debe a un viaje (en cualquier etapa): cierre del transporte, subviaje, causa de reprogramación y los errores de la hoja
 function pendientesOps(v){
   if (situacion(v)==='Cancelado' || v.estado==='Cancelado' || cobro(v).fact==='Sin servicio') return [];
@@ -1800,6 +1808,12 @@ function fechasMovidas(v, ch){
 }
 // agrega al cambio el registro de la causa; con "Corrección de dato" el plan pasa a la fecha corregida
 // con costo extra: si lo causó el cliente se agrega como extracosto "Reprogramación" (por aprobar); si no, queda solo registrado
+// 9-dic (revisión, semana 2, F4): out sigue siendo lo de siempre (para pintar en el tablero) y además out._agregar dice qué puso la causa:
+// {reprog: solo las líneas nuevas, extras: [[concepto, valor]] (solo el costo de la causa), claves: las llaves de out que solo puso la
+// causa}. El tablero manda eso como «agregar» y el servidor lo junta con lo que la celda tenga EN ESE MOMENTO (agregarLineasReprog,
+// agregarExtras): antes mandaba el texto completo armado con su copia en memoria y pisaba la línea que otra persona acababa de guardar.
+// Y si la persona editó la lista de extracostos en la misma ventana (ch.conceptoExtra), el costo se suma a SU lista: antes se partía
+// de la del viaje y lo que acababa de escribir en las filas de extracostos se perdía.
 function conCausa(v, ch, movidas, causa, detalle, usuario, costo, incidente, respaldo){
   const limpio = t => String(t||'').replace(/[|;]/g, ' ').trim();
   const $c = Number(String(costo||'').replace(/[^\d]/g, '')) || 0;
@@ -1808,13 +1822,76 @@ function conCausa(v, ch, movidas, causa, detalle, usuario, costo, incidente, res
   if (causa === 'Corrección de dato') movidas.forEach(m => { if (m.plan && (v[m.plan] === m.antes || !v[m.plan])) out[m.plan] = m.despues; });
   // costo del cambio que se cobra a Reckitt (pendiente de su aprobación): el que pidió Reckitt y, desde el 9-nov, el de terceros
   // (hora extra del patio, bodegaje…: Entrapetrol lo paga y lo pasa al cliente). El de Entrapetrol queda solo en el registro.
-  if ($c && ['Reckitt', 'Terceros'].includes(responsable(causa))) {
-    const items = [...itemsExtra(v), [responsable(causa) === 'Reckitt' ? 'Reprogramación' : 'Costo de terceros', $c]];
+  const cobra = !!$c && ['Reckitt', 'Terceros'].includes(responsable(causa));
+  const extra = cobra ? [responsable(causa) === 'Reckitt' ? 'Reprogramación' : 'Costo de terceros', $c] : null;
+  if (cobra) {
+    const base = 'conceptoExtra' in ch ? itemsExtra({conceptoExtra: ch.conceptoExtra, extracostos: 'extracostos' in ch ? ch.extracostos : v.extracostos}) : itemsExtra(v);
+    const items = [...base, extra];
     out.conceptoExtra = items.map(([k, x]) => `${k}: ${x}`).join('; ');
     out.extracostos = String(items.reduce((t, x) => t + x[1], 0));
     out.aprobacionExtra = 'Pendiente';
   }
+  // _agregar (9-dic, semana 2): lo que puso SOLO esta causa, para mandarlo como agregar al servidor. No enumerable: quien recorre las
+  // llaves de los cambios (avisos, «Guardado en …: …», el JSON que se envía) no lo ve como una casilla; se lee como out._agregar
+  // claves lleva las tres de extracostos siempre que la causa cobra: out.conceptoExtra ya trae el costo de la causa sumado, aunque la
+  // persona haya editado la lista. El tablero (datos.js paraEnviar) devuelve a cambios SOLO la lista que la persona escribió (dePersona),
+  // y el servidor le suma agregar.extras: si la lista con el costo fuera en cambios, el servidor lo sumaría otra vez (al unir las ramas)
+  Object.defineProperty(out, '_agregar', {value: {reprog: nuevas, extras: extra ? [extra] : [],
+    claves: ['reprog'].concat(cobra ? ['conceptoExtra', 'extracostos', 'aprobacionExtra'] : [])},
+    enumerable: false, writable: true, configurable: true});
   return out;
+}
+/* ---------- agregar sin pisar (9-dic, revisión, semana 2, F4) ----------
+ * Las reprogramaciones y los extracostos se acumulan en celdas de texto. El servidor (Base.gs actualizarSeguimiento_) los junta con lo
+ * que la celda tenga dentro del candado, con estas mismas reglas; así dos personas que registran un cambio a la vez no se borran.
+ * Una línea de reprogramación es la misma si coinciden fecha, campo, antes, después y causa (sin tildes ni mayúsculas ni espacios de
+ * más): un reintento o dos personas que registran el mismo cambio no la repiten (ni su costo). Si la nueva trae respaldo y la que ya
+ * estaba no, se le completa. (9-dic, revisión del conjunto: se compara solo con la ÚLTIMA línea de ese campo; ver unirLineasReprog) */
+const claveReprog = linea => String(linea||'').split('|').slice(0, 5).map(x => minus(x).replace(/\s+/g, ' ')).join('|');
+// 9-dic (revisión del conjunto, semana 2): la línea entera menos el respaldo (que el servidor puede completar después), sin tildes ni
+// mayúsculas ni espacios de más y sin los campos vacíos del final: así se reconoce una línea de la celda que vuelve en el texto completo
+const claveLineaCompleta = linea => { const p = String(linea||'').split('|').slice(0, 9).map(x => minus(x).replace(/\s+/g, ' ').trim());
+  while (p.length && !p[p.length - 1]) p.pop(); return p.join('|'); };
+// 9-dic (revisión del conjunto, semana 2): una línea que llega es REPETIDA solo si coincide (claveReprog) con la ÚLTIMA línea registrada
+// para ese mismo campo, no con cualquiera anterior. Antes, mover el mismo hito 10→12, 12→10 y otra vez 10→12 el mismo día con la misma
+// causa descartaba la tercera línea y su costo (se perdía un cobro a Reckitt y una reprogramación del KPI). Un reintento, o dos personas
+// que registran el mismo cambio a la vez, siguen sin repetirse: entre las dos no quedó ninguna otra línea de ese campo.
+// completo = lineas es el texto COMPLETO de un tablero viejo (su copia de la celda + lo nuevo): primero cada línea de la celda reconoce
+// una igual de lo que llega (claveLineaCompleta, una por una: el ida y vuelta trae dos iguales) como ya presente; a las que sobran se les
+// aplica la regla de la última por campo. Sin completo (tablero nuevo: agregar.reprog) solo llegan las líneas nuevas.
+// Devuelve {texto, nuevas, repetidas}: el texto de la celda (el mismo si no hay nada nuevo) y qué líneas se agregaron y cuáles ya
+// estaban; Base.gs acumularF4_ cuenta los costos con estas mismas listas (un costo repetido no se suma dos veces).
+function unirLineasReprog(textoActual, lineas, completo){
+  const L = String(textoActual||'').split(';;').map(x => x.trim()).filter(Boolean), ultima = {}, nuevas = [], repetidas = [];
+  const campo = l => minus(String(l).split('|')[1] || '').trim();
+  L.forEach((l, i) => { ultima[campo(l)] = i; });
+  let cambio = false;
+  // si la que llega trae respaldo y la que ya estaba no, se le completa
+  const completar = (i, l) => { const p = L[i].split('|'), resp = (l.split('|')[9] || '').trim();
+    if (resp && !(p[9] || '').trim()) { while (p.length < 10) p.push(''); p[9] = resp; L[i] = p.join('|'); cambio = true; } };
+  let resto = [].concat(lineas || []).flatMap(x => String(x||'').split(';;')).map(x => x.trim()).filter(Boolean);
+  if (completo) {
+    const libres = {};
+    L.forEach((l, i) => { const k = claveLineaCompleta(l); (libres[k] = libres[k] || []).push(i); });
+    resto = resto.filter(l => { const q = libres[claveLineaCompleta(l)]; if (!q || !q.length) return true; completar(q.shift(), l); repetidas.push(l); return false; });
+  }
+  resto.forEach(l => {
+    const c = campo(l), i = ultima[c];
+    if (i !== undefined && claveReprog(L[i]) === claveReprog(l)) { completar(i, l); repetidas.push(l); return; }
+    ultima[c] = L.length; L.push(l); nuevas.push(l); cambio = true;
+  });
+  return {texto: cambio ? L.join(' ;; ') : String(textoActual||''), nuevas, repetidas};
+}
+// texto de la celda + líneas nuevas (cada una o varias separadas por ';;') → texto; si no hay nada nuevo devuelve el mismo texto
+function agregarLineasReprog(textoActual, lineas, completo){ return unirLineasReprog(textoActual, lineas, completo).texto; }
+// lista de extracostos de la celda ("Cita: 60000; Standby: 560000") + [[concepto, valor]] → {conceptoExtra, total}. extracostosActual:
+// el total de la celda, para el dato viejo que tiene un concepto sin valor (itemsExtra). Sin nada que agregar, el texto queda igual.
+function agregarExtras(conceptoActual, extras, extracostosActual){
+  const items = itemsExtra({conceptoExtra: conceptoActual, extracostos: extracostosActual});
+  const nuevos = [].concat(extras || []).filter(e => Array.isArray(e) && String(e[0]||'').trim() && Number(String(e[1]).replace(/[^\d]/g, '')))
+    .map(([c, x]) => [String(c).replace(/[;:=]/g, ' ').trim(), Number(String(x).replace(/[^\d]/g, ''))]);
+  const todos = items.concat(nuevos), total = todos.reduce((t, x) => t + x[1], 0);
+  return {conceptoExtra: nuevos.length ? todos.map(([k, x]) => `${k}: ${x}`).join('; ') : String(conceptoActual||''), total};
 }
 // desvíos del plan por hito: fecha original vs la fecha que tiene hoy, con la causa registrada (la última de ese hito)
 function desviosPlan(v){
@@ -4083,12 +4160,14 @@ async function cargar1(fondo){
     if (u) { try { aplicarDatos(u.j, clave, u.t); refrescarFondo(clave); return; } catch(e) { console.warn('Última carga guardada: ' + e); borrarUltimaCarga(); } }
   }
   try{
+    const pedidaEn = Date.now();   // 9-dic (revisión, semana 2): cuándo se pidió esta carga; lo guardado después no viene en ella (reaplicarPendientes)
     const r = await pedirDatosServidor(clave, fondo);
-    const texto = await r.text(), j = JSON.parse(texto);
+    const texto = await r.text(), j = JSON.parse(texto); j._pedidaEn = pedidaEn;
     if (!j.ok && j.error !== 'clave') { cargar.fallo = 'servidor'; toast('El servidor no pudo responder (' + (j.error || 'sin detalle') + '). Espere un momento y recargue.', 9000); return false; }   // 12-nov: un error del servidor ya no borra la clave guardada
     if (!j.ok) { cargar.fallo = 'clave'; try { localStorage.removeItem('rkt-clave'); } catch(e) {} borrarUltimaCarga(); pedirClave(true); return false; }   // la clave cambió: se pide de nuevo
     // la nueva se está armando y llegó la anterior: con datos en pantalla no se aplica (podría ser más vieja); la próxima revisión trae la nueva
-    if (j.viejo && window.VERSION_DATOS) return false;
+    // 9-dic (revisión del conjunto, semana 2): pero las capacidades son del servidor que RESPONDE: sí cuentan (ver servidorNuevo)
+    if (j.viejo && window.VERSION_DATOS) { notarCapacidades(j); return false; }
     cargar.fallo = '';
     guardarUltimaCarga(clave, texto);
     aplicarDatos(j, clave);
@@ -4110,18 +4189,20 @@ async function refrescarFondo(clave){
   // 9-dic (revisión, semana 1): primero la versión (pocos bytes). Si lo guardado en este equipo es de la misma versión de la base, ya está al día:
   // no se baja la carga completa (1,5 MB); el GPS lo trae refrescarGps
   try { if (window.VERSION_DATOS) { const v = await (await fetch(CFG.SHEETS_API_URL + '?formato=json&que=version&clave=' + encodeURIComponent(clave))).json();
+    if (v.ok) notarCapacidades(v);   // 9-dic (revisión del conjunto, semana 2): lo guardado en el equipo puede ser de antes del servidor nuevo
     if (v.ok && v.v && v.v === window.VERSION_DATOS) { $('#connDot').classList.add('live'); $('#connTxt').textContent = 'Hoja de Drive · al día';
       if (!window.MODO_CLIENTE) setTimeout(autocerrarHechas, 0); return; } } } catch(e) { /* sin respuesta: se pide la carga como siempre */ }
   for (let i = 0; i < 3; i++) {
     try {
+      const pedidaEn = Date.now();   // 9-dic (revisión, semana 2): ver cargar1
       const r = await pedirDatosServidor(clave, true);
-      const texto = await r.text(), j = JSON.parse(texto);
+      const texto = await r.text(), j = JSON.parse(texto); j._pedidaEn = pedidaEn;
       if (!j.ok && j.error !== 'clave') throw new Error(j.error || 'sin respuesta');   // 12-nov: un error del servidor se reintenta; solo la clave equivocada la borra
       if (!j.ok) { try { localStorage.removeItem('rkt-clave'); } catch(e) {} borrarUltimaCarga(); pedirClave(true); return; }
-      if (j.viejo) return;   // la nueva se está armando: queda lo guardado («actualizando…») y revisarCambios la trae en 30 s
+      if (j.viejo) { notarCapacidades(j); return; }   // la nueva se está armando: queda lo guardado («actualizando…») y revisarCambios la trae en 30 s
       // 9-dic (revisión): con una ventana abierta no se cambian los datos debajo (la ventana se pintó con lo guardado y al guardar devolvería a la
       // base los valores viejos, F1 de la revisión): se aplican al cerrarla, como en revisarCambios, que ve otra versión y vuelve a cargar
-      if (document.querySelector('.ov.open, #chat.open')) { $('#connTxt').textContent = 'Hay datos más nuevos · se cargan al cerrar esta ventana'; return; }
+      if (document.querySelector('.ov.open, #chat.open')) { cambiosAlCerrar = true; $('#connTxt').textContent = 'Hay datos más nuevos · se cargan al cerrar esta ventana'; return; }
       guardarUltimaCarga(clave, texto);
       aplicarDatos(j, clave);
       if (typeof render === 'function') render();
@@ -4139,7 +4220,12 @@ function aplicarDatos(j, clave, guardadoEn){
   {
     // los viajes de prueba (empresa PRUEBA ETP) son para probar el sistema: el equipo no los ve; solo con ?prueba=1 (6-nov)
     const conPrueba = new URLSearchParams(location.search).get('prueba') === '1';
-    viajes = j.viajes.map(normalizar).filter(v => conPrueba || !esPrueba(v)); etapasViajes();
+    viajes = j.viajes.map(normalizar).filter(v => conPrueba || !esPrueba(v));
+    reaplicarPendientes(j, guardadoEn);   // 9-dic (revisión, semana 2, F3): lo guardado que esta carga todavía no trae
+    // 9-dic (revisión del conjunto, semana 2): el servidor nuevo entiende «agregar» desde el primer guardado (ver servidorNuevo). Lo
+    // guardado en este equipo (guardadoEn) no cuenta: lo pudo haber dado un servidor que ya no es el que está instalado
+    if (!guardadoEn) notarCapacidades(j);
+    etapasViajes();
     historial = j.historial || [];
     window.MODO_CLIENTE = !j.interno;
     window.BITACORA = j.bitacora || [];
@@ -4201,7 +4287,7 @@ setInterval(() => { if (!document.hidden && !document.querySelector('.ov.open, #
 // cambió (?que=version, una respuesta de pocos bytes); solo si cambió vuelve a cargar y repinta. Con una ventana abierta espera a que
 // se cierre, para no perder lo que alguien está escribiendo, y mientras tanto avisa arriba. Sin esto, lo de otros llegaba cada 5 min.
 const REVISAR_SEG = 30;
-let revisandoCambios = false;
+let revisandoCambios = false, releerAlCerrar = false, cambiosAlCerrar = false;   // cambiosAlCerrar: 9-dic (revisión del conjunto, semana 2), ver alCerrarVentana
 async function revisarCambios(){
   if (document.hidden || revisandoCambios || !claveActual()) return;
   // 9-dic: sin datos en pantalla porque la primera carga falló (sin red, error del servidor): se vuelve a intentar sola (antes lo hacía la recarga de 5 min)
@@ -4210,9 +4296,12 @@ async function revisarCambios(){
   revisandoCambios = true;
   try {
     const j = await (await fetch(CFG.SHEETS_API_URL + '?formato=json&que=version&clave=' + encodeURIComponent(claveActual()))).json();
-    if (!j.ok || !j.v || j.v === window.VERSION_DATOS) return;
-    if (document.querySelector('.ov.open, #chat.open')) { $('#connTxt').textContent = 'Hay cambios nuevos · se cargan al cerrar esta ventana'; return; }
-    if (await cargar(true) === false) return;
+    if (j && j.ok) notarCapacidades(j);   // 9-dic (revisión del conjunto, semana 2): el servidor se instaló con el tablero abierto (ver servidorNuevo)
+    // 9-dic (revisión, semana 2): releerAlCerrar = una relectura que se dejó para cuando se cerrara la ventana (releerSinVentana), aunque la versión no cambie
+    if (!j.ok || !j.v || (j.v === window.VERSION_DATOS && !releerAlCerrar)) return;
+    if (document.querySelector('.ov.open, #chat.open')) { cambiosAlCerrar = true; $('#connTxt').textContent = 'Hay cambios nuevos · se cargan al cerrar esta ventana'; return; }
+    const forzada = releerAlCerrar; releerAlCerrar = false;
+    if (await cargar(true) === false) { if (forzada) releerAlCerrar = true; return; }
     if (!window.MODO_CLIENTE && !window.PROP_EN_CARGA && typeof cargarPropuestas === 'function') await cargarPropuestas(1);   // propuestas.js (si la carga no las trajo)
     render();
   } catch(e) { /* sin red: se intenta en la próxima */ } finally { revisandoCambios = false; }
@@ -4220,9 +4309,206 @@ async function revisarCambios(){
 setInterval(revisarCambios, REVISAR_SEG * 1000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { revisarCambios(); refrescarGps(); } });   // al volver a la pestaña, de una vez
 
+/* ---------- 9-dic (revisión, semana 2): lo que devuelve el servidor al guardar se pone en pantalla ----------
+ * Antes cada guardado (crear desde un correo, la programación, la tirilla, cancelar…) releía la base completa (1,5 MB; 12-18 s si el
+ * servidor la tenía que armar) solo para ver lo que el servidor ya sabía. El servidor nuevo devuelve el viaje tal como quedó en la hoja
+ * (viaje, viajes), los campos que escribió (campos), la novedad nueva (novedad) y con qué versión quedó escrito (escritoEn). Con el
+ * servidor anterior la respuesta no los trae: aplicarRespuesta devuelve false y quien llama relee como antes. */
+const conViajesPrueba = () => new URLSearchParams(location.search).get('prueba') === '1';   // los de PRUEBA ETP solo con ?prueba=1 (aplicarDatos)
+// el último 'update' respondió con el viaje: entiende «agregar» (reprogramaciones y extracostos que se suman, paraEnviar).
+// 9-dic (revisión, semana 2): se decide con CADA respuesta de 'update' (enviarUpdate), no una sola vez: si el servidor se restaura a la
+// versión anterior con el tablero abierto, el siguiente update responde sin viaje y se vuelve al modo de antes
+let servidorNuevo = false;
+// 9-dic (revisión del conjunto, semana 2): servidorNuevo empezaba en false en cada apertura del tablero, así que el PRIMER guardado con
+// causa y costo mandaba la lista de extracostos completa (armada con la copia en memoria) y pisaba el costo que otra persona acababa de
+// sumar: justo el caso de abrir el tablero para registrar algo. El servidor nuevo dice en la carga y en ?que=version que entiende
+// «agregar» (capacidades.agregar): con eso se arranca en true. El servidor anterior no manda el campo y nada cambia (sigue false hasta
+// que un 'update' responda con el viaje); si después un 'update' responde sin viaje (servidor restaurado), enviarUpdate lo vuelve a false
+// 9-dic (revisión del conjunto, semana 2): y una respuesta del servidor SIN capacidades (carga recibida o ?que=version) lo vuelve a
+// false. Antes solo lo subía: si el servidor se restauraba a la versión anterior, la carga guardada en el equipo o la que el servidor
+// anterior servía de la caché (armada por el nuevo, con capacidades) dejaban servidorNuevo en true, y el primer guardado con causa y
+// costo salía con agregar a un servidor que no lo entiende: si el reenvío completo fallaba (ocupado), quedaba la fecha sin su línea
+// ni su costo. Ahora el servidor pone las capacidades al servir (Código.gs conCapacidades_), nunca en el texto de la caché, y aquí
+// solo cuentan las de una respuesta del servidor que está respondiendo
+function notarCapacidades(j){ servidorNuevo = !!(j && j.capacidades && j.capacidades.agregar); }
+// un viaje tal como sale de la hoja (las mismas llaves de la carga, sin normalizar): se normaliza una COPIA y se pone sobre el MISMO objeto
+// (la ventana abierta, la programación y la Bandeja guardan referencias a él); si no estaba, se agrega. normalizar no es idempotente
+// (estado pasa a etapa y la marca a estadoHoja), por eso nunca se pasa dos veces sobre el mismo objeto
+function ponerViaje(crudo){
+  const n = normalizar({...crudo});
+  if (!conViajesPrueba() && esPrueba(n)) return null;
+  const v = viajePorId(n.id);
+  // 9-dic (revisión del conjunto, semana 2): el servidor da la última novedad de su caché (6 h, Novedades.gs ultimasNovedades_), que
+  // puede estar atrasada (servidor devuelto a la versión anterior y vuelto a instalar, una novedad escrita a mano en la hoja): una más
+  // vieja no reemplaza la que ya está en pantalla (con una de ayer encima, el viaje salía «sin actualizar» aunque tuviera novedad de
+  // hoy). Las fechas son 'YYYY-MM-DDTHH:mm' y se comparan como texto; '-' (sin novedades) queda debajo de cualquier fecha
+  if (v && v.ultimaNovedad && (!n.ultimaNovedad || String(n.ultimaNovedad) < String(v.ultimaNovedad))) n.ultimaNovedad = v.ultimaNovedad;
+  if (v) { Object.assign(v, n); return v; }
+  viajes.push(n); return n;
+}
+// campos de un viaje ya en pantalla (los que el tablero mandó o los que la base dice que escribió), como hace guardarCambio
+function ponerCampos(v, campos){
+  Object.assign(v, campos);
+  if ('estado' in campos) v.estadoHoja = campos.estado;   // en la hoja, estado es la marca (Novedad / Cancelado); la etapa la calcula etapasViajes
+  if ('situacion' in campos) v.situacion = normSituacion(campos.situacion);
+}
+// j = respuesta del servidor; id = el viaje al que se refieren campos y confirmados. true si la respuesta trajo con qué pintar (viaje,
+// viajes, campos o novedad); false si no (servidor anterior o error): quien llama hace lo de antes (releer). Quien llama hace render()
+function aplicarRespuesta(j, id){
+  if (!j || !j.ok) return false;
+  const lista = [j.viaje, ...(Array.isArray(j.viajes) ? j.viajes : [])].filter(x => x && typeof x === 'object' && x.id);
+  const campos = j.campos && typeof j.campos === 'object' ? j.campos : null, novedad = j.novedad && typeof j.novedad === 'object' ? j.novedad : null;
+  // 9-dic (revisión, semana 2): solo un viaje devuelto dice que el servidor es el nuevo (no campos, novedad ni escritoEn sueltos), y
+  // no es para siempre: cada respuesta de 'update' lo vuelve a decidir y, si mandó agregar y no vino el viaje, reenvía (enviarUpdate)
+  if (lista.length) servidorNuevo = true;
+  lista.forEach(crudo => { ponerViaje(crudo); anotarPendiente(crudo.id, {crudo, escritoEn: j.escritoEn}); });
+  const v = id && viajePorId(id);
+  if (v && campos) { const c = j.confirmados !== undefined ? {...campos, confirmados: j.confirmados} : campos; ponerCampos(v, c); anotarPendiente(id, {campos: c, escritoEn: j.escritoEn}); }
+  else if (v && j.confirmados !== undefined && !lista.some(x => x.id === id)) v.confirmados = j.confirmados;
+  if (novedad) window.NOVEDADES = [...(window.NOVEDADES || []), novedad];
+  etapasViajes();
+  return !!(lista.length || campos || novedad);
+}
+
+/* ---------- 9-dic (revisión, semana 2, F3): lo guardado no «desaparece» con una carga que salió antes ----------
+ * Una carga que ya iba en camino (la revisión de 30 s, otra pantalla) o que el servidor armó antes de este guardado llega después y
+ * reemplaza los viajes: el dato guardado se veía viejo hasta la siguiente revisión y la persona lo volvía a escribir. Cada guardado
+ * queda pendiente: {crudo (el viaje que devolvió la base) con crudoEn, campos (lo que mandó el tablero o escribió la base) con escritoEn, t}. Al aplicar una carga:
+ * si se armó con una versión anterior a escritoEn (la versión es 'respEq|VERSION_RESP|…', Código.gs respEquipoClave_), se vuelve a
+ * poner; si no, se olvida. Sin escritoEn (servidor anterior) decide la hora: una carga pedida después de la respuesta ya lo trae. */
+const PENDIENTES = new Map(), PENDIENTE_MAX_MS = 5 * 60e3;   // pasados 5 min se olvida: la revisión de 30 s ya trajo la base al día
+function anotarPendiente(id, p){
+  if (!id) return;
+  // dos guardados seguidos del mismo viaje se juntan: el viaje que devolvió la base ya trae lo anterior (los campos de antes se olvidan);
+  // campos que llegan después de un viaje van APARTE, sobre él
+  // 9-dic (revisión del conjunto, semana 2): antes los campos nuevos se metían DENTRO del viaje anterior y el conjunto tomaba la marca
+  // de los campos: el viaje leído en E1 pasaba por escrito en E2, y una carga armada entre las dos (E1 <= R < E2) recibía encima el
+  // viaje de E1 y borraba de la pantalla lo que otra persona escribió entre tanto (la placa que asignó B desaparecía al subir A la
+  // tirilla). Ahora cada parte tiene su marca: el viaje la suya (crudoEn) y los campos la de su escritura (escritoEn)
+  const ya = PENDIENTES.get(id) || {};
+  const crudo = p.crudo || ya.crudo || null, crudoEn = p.crudo ? Number(p.escritoEn) || 0 : ya.crudoEn || 0;
+  const campos = p.crudo ? null : (ya.campos || p.campos ? {...ya.campos, ...p.campos} : null);
+  // 9-dic (revisión, semana 2): un guardado sin escritoEn (la tirilla, un update del servidor anterior) NO hereda el escritoEn del
+  // anterior: una carga armada entre las dos escrituras traería lo primero pero no lo segundo y lo borraba de la pantalla. Sin
+  // escritoEn los campos los decide la hora (escritoEn 0). p.t = cuándo se ENVIÓ el guardado (servidor anterior): una carga
+  // pedida después del envío no recibe encima los campos de este tablero (antes contaba la hora de la respuesta y una carga pedida
+  // entre el envío y la respuesta, con lo que otra persona cambió después, quedaba con el valor viejo de este tablero)
+  const escritoEn = p.crudo ? crudoEn : Number(p.escritoEn) ? Math.max(Number(p.escritoEn), ya.escritoEn || 0) : 0;
+  // 9-dic (revisión del conjunto, semana 2): el viaje también guarda SU hora (crudoT). Antes había una sola t y cada guardado la
+  // reemplazaba: un viaje sin escritoEn (un 'update' que no cambió nada, una creación repetida) se juzgaba después con la hora de los
+  // campos posteriores, y una carga pedida entre los dos (con la placa que asignó otra persona) recibía encima ese viaje viejo
+  const t = Number(p.t) || Date.now(), crudoT = p.crudo ? t : ya.crudoT || 0;
+  PENDIENTES.set(id, {crudo, crudoEn, crudoT, campos, escritoEn, t});
+}
+function reaplicarPendientes(j, guardadoEn){
+  if (!PENDIENTES.size) return;
+  const R = Number(String(j.version || '').split('|')[1]) || 0, pedida = guardadoEn || j._pedidaEn || 0;
+  PENDIENTES.forEach((p, id) => {
+    if (Date.now() - p.t > PENDIENTE_MAX_MS) { PENDIENTES.delete(id); return; }
+    // 9-dic (revisión del conjunto, semana 2): el viaje y los campos se deciden cada uno con su marca (anotarPendiente); sin marca
+    // (servidor anterior), la hora en que se pidió la carga contra la del guardado
+    // 9-dic (revisión del conjunto, semana 2): sin marca, cada parte con SU hora (el viaje con crudoT, los campos con t)
+    const vieja = (en, t) => en && R ? R < en : !pedida || pedida < t;
+    const crudoViejo = !!p.crudo && vieja(p.crudoEn, p.crudoT || p.t), camposViejos = !!p.campos && vieja(p.escritoEn, p.t);
+    if (!crudoViejo && !camposViejos) { PENDIENTES.delete(id); return; }
+    if (crudoViejo) ponerViaje(p.crudo);
+    else if (p.crudo) { p.crudo = null; p.crudoEn = 0; p.crudoT = 0; }   // la carga ya trae ese viaje: queda solo lo que se escribió después
+    const v = viajePorId(id);
+    // después del viaje: los campos son más nuevos (también si el viaje se volvió a poner, porque taparía los campos que la carga sí traía)
+    if (p.campos && v && (camposViejos || crudoViejo)) ponerCampos(v, p.campos);
+  });
+}
+
+// 9-dic (revisión, semana 2): una relectura con la ventana del viaje o el chat abiertos cambia los datos debajo (F1: al guardar se
+// devolvían valores viejos). Como en revisarCambios, se deja para cuando se cierre: revisarCambios la hace aunque la versión no cambie
+function releerSinVentana(){
+  if (!document.querySelector('.ov.open, #chat.open')) return cargar();
+  releerAlCerrar = true; $('#connTxt').textContent = 'Hay cambios nuevos · se cargan al cerrar esta ventana';
+  return Promise.resolve(false);
+}
+// 9-dic (revisión del conjunto, semana 2): lo que una respuesta no trae (la novedad «Cambio» y la fila del Historial que dejó la tirilla,
+// la asignación de Despacho que se cerró) se pide sin esperar: la revisión de cambios relee aunque la versión sea la misma
+// (releerAlCerrar), ya mismo si no hay ventana abierta o al cerrarla. Sin el await cargar() de antes (12-18 s con la pantalla quieta)
+function releerPronto(){ releerAlCerrar = true; setTimeout(revisarCambios, 0); }
+// 9-dic (revisión del conjunto, semana 2): lo anterior no servía con la ventana del MISMO viaje abierta (la tirilla la vuelve a abrir
+// con la fecha): revisarCambios no relee con una ventana abierta, así que la línea de tiempo y el Historial seguían sin la tirilla
+// hasta 30 s después de cerrarla, igual que antes del arreglo. Ahora se relee por detrás y la ventana se vuelve a pintar al terminar,
+// solo si sigue siendo la misma apertura (ventanaN) y la persona no ha tocado nada (cambiosForm vacío): lo que esté escribiendo no
+// se borra. Releer con la ventana abierta ya no devuelve valores viejos a la base: la ventana manda solo lo tocado contra lo que
+// MOSTRÓ al abrir (viaje.js FOTO_FORM, F1)
+function releerYRepintarVentana(id){
+  const n = ventanaN;
+  return cargar().then(r => {
+    if (r === false) { releerAlCerrar = true; return false; }   // no se pudo: se intenta al cerrar la ventana
+    if (editId === id && ventanaN === n) { const v = viajePorId(id);
+      if (v && !Object.keys(cambiosForm(v)).length) abrir(id);
+      else $('#connTxt').textContent = 'Datos al día · la ventana abierta muestra lo de antes: ciérrela y ábrala para ver la línea de tiempo nueva'; }
+    render(); return true;
+  }, () => { releerAlCerrar = true; return false; });
+}
+// 9-dic (revisión del conjunto, semana 2): lo que esperaba a que se cerrara la ventana (una relectura pedida o cambios que vio la
+// revisión de 30 s: cambiosAlCerrar) se trae AL CERRARLA (viaje.js cerrar), no hasta la siguiente vuelta de la revisión (hasta 30 s después)
+function alCerrarVentana(){ if (!releerAlCerrar && !cambiosAlCerrar) return; cambiosAlCerrar = false; setTimeout(revisarCambios, 0); }
+
+/* ---------- 9-dic (revisión, semana 2, F4): reprogramaciones y extracostos se SUMAN en la base, no se reemplazan ----------
+ * conCausa (dominio.js) arma el texto completo de Reprogramaciones y de los extracostos con lo que este tablero tenía en memoria; si
+ * otra persona agregó una línea entre tanto, se perdía. Ahora conCausa deja aparte (_agregar) solo lo nuevo y lo que solo puso la
+ * causa (claves): se manda como agregar y el servidor lo junta con la celda dentro del candado. Lo que la persona editó en la ventana
+ * (dePersona: la lista de extracostos) sí va en cambios. Con el dominio anterior (sin _agregar) o mientras el servidor no haya dicho
+ * que es el nuevo (servidorNuevo), se manda todo como antes: el servidor anterior no entiende agregar y la línea se perdería. */
+function sacarAgregar(ch){ const ag = ch && ch._agregar; if (ch && '_agregar' in ch) delete ch._agregar; return ag || null; }
+function paraEnviar(cambios, ag, dePersona = {}){
+  const agregar = {};
+  if (ag && Array.isArray(ag.reprog) && ag.reprog.length) agregar.reprog = ag.reprog;
+  if (ag && Array.isArray(ag.extras) && ag.extras.length) agregar.extras = ag.extras;
+  if (!servidorNuevo || !Object.keys(agregar).length) return {cambios, agregar: null};
+  const enviar = {...cambios};
+  // 9-dic (revisión, semana 2): de lo que editó la persona solo vuelve la lista de extracostos (conceptoExtra; extracostos, que el
+  // servidor recalcula con la lista). La aprobación no: si la causa agrega un costo, queda 'Pendiente' (lo pone el servidor al
+  // agregarlo); antes salía 'Aprobado' de la ventana junto al costo nuevo, sin la aprobación de Reckitt
+  const DE_PERSONA = ['conceptoExtra', 'extracostos'];
+  (ag.claves || []).forEach(k => { if (DE_PERSONA.includes(k) && k in dePersona) enviar[k] = dePersona[k]; else delete enviar[k]; });
+  // completo = lo de antes (todo en cambios): enviarUpdate lo reenvía si el servidor resulta ser el anterior
+  return {cambios: enviar, agregar, completo: cambios};
+}
+// 9-dic (revisión, semana 2): todo 'update' del tablero pasa por aquí: mide cuánto tardó de punta a punta (lo que vive la persona, no
+// solo el servidor) y lo manda en el siguiente como msUltimo, para que ?que=salud lo anote junto al tiempo del servidor.
+// completo = los cambios con todo (paraEnviar): si se mandó agregar y la respuesta no trae el viaje, el servidor es el anterior (por
+// ejemplo, restaurado a la versión de antes con el tablero abierto): no entendió agregar y la línea de reprogramación y el costo no
+// quedaron. Se reenvía el mismo update como antes (reprog completo y los extracostos de la causa); si ese falla, se dice
+// que se guardó solo una parte (parcial). Antes la pantalla los mostraba como guardados y en la hoja no estaban
+let msUltimoUpdate = 0;
+async function enviarUpdate(datos, completo){
+  const t0 = Date.now();
+  let j = await api('update', {...datos, ...(msUltimoUpdate ? {msUltimo: msUltimoUpdate} : {})});
+  msUltimoUpdate = Date.now() - t0;
+  if (j && j.ok) servidorNuevo = !!j.viaje;
+  if (j && j.ok && !j.viaje && datos.agregar && completo) {
+    const {agregar, ...resto} = datos, t1 = Date.now();
+    const j2 = await api('update', {...resto, cambios: completo, ...(msUltimoUpdate ? {msUltimo: msUltimoUpdate} : {})});
+    msUltimoUpdate = Date.now() - t1;
+    if (!j2 || !j2.ok) return {ok: false, parcial: true,
+      error: 'se guardó solo una parte: la reprogramación' + (agregar.extras ? ' y su extracosto no quedaron' : ' no quedó') + ' en la base (' + ((j2 && j2.error) || 'error') + '); vuelva a guardar'};
+    j = {...j2, cambios: (Number(j.cambios) || 0) + (Number(j2.cambios) || 0)};
+  }
+  return j;
+}
+
 // todo, también el estado (Asignado, En tránsito…), se escribe en la pestaña Seguimiento EXPO / IMPO de la base
 // opciones.confirma = false: las fechas son planes (citas que trae un correo, lo que propone el chat): no confirman ningún paso
-async function guardarCambio(id, cambios, usuario, opciones = {}){
+// opciones.agregar = el _agregar de conCausa (F4); opciones.dePersona = lo que la persona cambió en la ventana (paraEnviar)
+// 9-dic (revisión, semana 2): los guardados de un mismo viaje van en fila: el segundo espera la respuesta del primero (antes salían a la
+// vez y el segundo se armaba con lo que el primero todavía no había escrito)
+const COLA_GUARDAR = new Map();
+function guardarCambio(id, cambios, usuario, opciones = {}){
+  const antes = COLA_GUARDAR.get(id) || Promise.resolve();
+  const p = antes.catch(() => {}).then(() => guardarCambioUno(id, cambios, usuario, opciones));
+  COLA_GUARDAR.set(id, p);
+  p.catch(() => {}).then(() => { if (COLA_GUARDAR.get(id) === p) COLA_GUARDAR.delete(id); });
+  return p;
+}
+async function guardarCambioUno(id, cambios, usuario, opciones = {}){
+  const ag = sacarAgregar(cambios) || opciones.agregar || null;   // _agregar nunca va como un dato del viaje
   const v = viajePorId(id);
   // contenedor o placa con el formato del otro (dominio.js datoMalEscrito): no se guarda, se avisa qué está mal
   const mal = ['contenedor', 'placa'].map(k => k in cambios ? datoMalEscrito(k, cambios[k]) : '').filter(Boolean);
@@ -4239,6 +4525,7 @@ async function guardarCambio(id, cambios, usuario, opciones = {}){
     if (!(await controlarEscritura(v, cambios, usuario, opciones.origen || 'El tablero'))) return false; }
   if (cambios.contenedor) cambios.contenedor = limpioId(cambios.contenedor);
   const anterior = v.estado, previo = Object.fromEntries(Object.keys(cambios).map(k => [k, v[k]]));   // para deshacer si la base no lo acepta
+  if ('estado' in cambios) previo.estadoHoja = v.estadoHoja;   // 9-dic (semana 2): la marca también se deshace (antes quedaba la nueva)
   Object.assign(v, cambios, {actualizado: new Date().toISOString()});
   if ('estado' in cambios) v.estadoHoja = cambios.estado;
   // escribir a mano la fecha de hoy o pasada de un paso = confirmarlo con su nombre (dominio PASOS_CONFIRMAR; la base hace lo
@@ -4252,20 +4539,37 @@ async function guardarCambio(id, cambios, usuario, opciones = {}){
   const enBase = {...cambios};
   if (claveActual() && Object.keys(enBase).length){
     render();
+    // 9-dic (revisión, semana 2, F4): en pantalla va todo (lo de arriba); a la base, lo que se suma va aparte (paraEnviar)
+    const env = paraEnviar(enBase, ag, opciones.dePersona), enviadoEn = Date.now();   // enviadoEn: F3 con el servidor anterior (anotarPendiente)
     try{
-      const j = await api('update', {id, cambios:enBase, usuario, telefono: telefonoPara(id), ...(opciones.confirma === false ? {fuente: 'plan'} : {})});
+      const j = await enviarUpdate({id, cambios: env.cambios, ...(env.agregar ? {agregar: env.agregar} : {}), usuario, telefono: telefonoPara(id), ...(opciones.confirma === false ? {fuente: 'plan'} : {})}, env.completo);
       // 9-dic (un vehículo archivado: «no deja asignar» sin razón visible): el rechazo de la base se lee con calma, 10 s
-      toast(j.ok ? (j.cambios ? `Guardado en la base: ${j.cambios} dato${j.cambios===1?'':'s'}` : 'Sin cambios en la base') : 'No se guardó: ' + (j.error||'error'), j.ok ? 0 : 10000);
+      toast(j.ok ? (j.cambios ? `Guardado en la base: ${j.cambios} dato${j.cambios===1?'':'s'}` : 'Sin cambios en la base') : (j.parcial ? 'Ojo: ' : 'No se guardó: ') + (j.error||'error'), j.ok ? 0 : 10000);
       // F2: aviso del hito (avisos.js); asignación única: enlace del conductor (asignacion.js)
-      if (!j.ok) { Object.assign(v, previo); v.confirmados = confAntes; etapasViajes(); }
-      else if (j.confirmados !== undefined) { v.confirmados = j.confirmados; etapasViajes(); }
-      if (j.ok && j.aviso) { v.confirmados = confAntes; etapasViajes(); toast(j.aviso); }   // guardado, pero sin confirmar el paso
+      // 9-dic (revisión, semana 2): con el servidor nuevo, la pantalla toma el viaje como quedó en la hoja (placa normalizada, plan
+      // original, cerrado por factura, la línea de reprogramación de otra persona…); con el anterior, lo que el tablero mandó
+      if (!j.ok) { Object.assign(v, previo); v.confirmados = confAntes; etapasViajes();
+        // 9-dic (revisión, semana 2): parcial = el servidor anterior escribió la fecha pero no la reprogramación (enviarUpdate): la
+        // pantalla deshecha no es lo que quedó; se relee (con la ventana abierta, al cerrarla)
+        if (j.parcial) { try { await releerSinVentana(); } catch(e2) {} } }
+      else if (aplicarRespuesta(j, id)) { if (j.aviso) toast(j.aviso); }
+      else {
+        if (j.confirmados !== undefined) { v.confirmados = j.confirmados; etapasViajes(); }
+        if (j.aviso) { v.confirmados = confAntes; etapasViajes(); toast(j.aviso); }   // guardado, pero sin confirmar el paso
+        anotarPendiente(id, {campos: enBase, t: enviadoEn});   // F3 con el servidor anterior: decide la hora en que se envió
+      }
       if (j.ok && j.cambios) ofrecerAviso(v, cambios, usuario).then(() => ofrecerEnlaceConductor(v, j.asignacion));
       render(); return !!j.ok;   // quien llama sabe si la base lo aceptó (causa.js envía el correo de acuerdo solo si se guardó)
     // 2-dic (auditoría de botones): sin respuesta del servidor no se sabe si se guardó, y la pantalla ya mostraba el valor nuevo: se dice
     // tal cual y se relee la base para mostrar lo que de verdad quedó (antes decía «intente de nuevo» con el dato nuevo en pantalla)
-    }catch(e){ toast('No hubo respuesta del servidor: no sé si se guardó. Releo la base para mostrar lo que quedó; revise el dato.', 8000);
-      try { await cargar(); } catch(e2) {} render(); return false; }
+    // 9-dic (revisión, semana 2): con la ventana o el chat abiertos no se relee debajo (F1); se deshace lo que se puso en pantalla (lo
+    // escrito sigue en la ventana para reintentar) y la base se relee al cerrarla (releerSinVentana)
+    // 9-dic (revisión, semana 2): con la ventana abierta el aviso dice lo que pasa de verdad (antes decía «Releo la base» y no releía)
+    }catch(e){ const conVentana = !!document.querySelector('.ov.open, #chat.open');
+      toast(conVentana ? 'No hubo respuesta del servidor: no sé si se guardó. Lo escrito sigue en la ventana; la base se relee al cerrarla: revise el dato.'
+        : 'No hubo respuesta del servidor: no sé si se guardó. Releo la base para mostrar lo que quedó; revise el dato.', 8000);
+      if (conVentana) { Object.assign(v, previo); v.confirmados = confAntes; etapasViajes(); }
+      try { await releerSinVentana(); } catch(e2) {} render(); return false; }
   }
   render();
 }
@@ -6362,7 +6666,9 @@ async function agregarNovedad(id){
       lx.accion && `abrió una acción: ${lx.accion.accion.replace(/^Operaciones: /, '')}`].filter(Boolean);
     render(); toast(dijo.length ? 'Novedad guardada · LogxIA ' + dijo.join(' · ') : 'Novedad guardada');
     if (dijo.length) { if (abierto && $('#novLista')) $('#novLista').insertAdjacentHTML('beforebegin', `<div class="nov-lx">🤖 <b>LogxIA</b> ${esc(dijo.join(' · '))}</div>`);
-      if (lx.accion && await cargar() !== false) render();   // trae la acción nueva (Acciones y Mi turno)
+      // trae la acción nueva (Acciones y Mi turno). 9-dic (revisión, semana 2, F1): la novedad se escribe DESDE la ventana del viaje;
+      // releer con ella abierta cambiaba los datos debajo y al guardar se devolvían valores viejos: se relee al cerrarla (datos.js)
+      if (lx.accion && await releerSinVentana() !== false) render();
       if (fechas.length) { await cargarPropuestas(1); render(); } }   // propuestas.js: el contador del botón
   } catch(e) { console.warn('Después de guardar la novedad: ' + e); toast('Novedad guardada; recargue la página para verla', 6000); }
 }
@@ -6649,6 +6955,9 @@ function pintarForm(v){
     `<div class="full" style="margin-top:12px"><label>Observación (nota fija del viaje) <span class="sub">· lo que pasa día a día va en Novedades, arriba</span></label><textarea data-k="observacion" placeholder="Ej: Programación nov · cargue en DHL">${esc(v.observacion||'')}</textarea></div>`;
   const lista = (id, k) => { $('#'+id).innerHTML = [...new Set(viajes.map(x=>x[k]).filter(Boolean))].sort().map(x=>`<option value="${esc(x)}">`).join(''); };
   lista('dlPatio','patio'); lista('dlFwd','fwd');
+  // 9-dic (revisión, semana 2, F1): la foto de lo que la ventana MUESTRA al abrir, antes de cualquier evento (los extracostos ocultos y
+  // la fecha de factura propuesta solo cambian cuando la persona toca algo); cambiosForm manda solo lo que difiere de ella
+  FOTO_FORM = {id: v.id, n: ventanaN, vals: fotoForm()};
   marcarCambios();
 }
 // 10-nov: la lista de extracostos (CONCEPTOS_EXTRA) está en el dominio; Retorno no es extracosto (es parte del flete: casilla Retorno)
@@ -6679,15 +6988,29 @@ function syncExtras(){
   const s = filas.reduce((a, [, x]) => a + (Number(x)||0), 0);
   t.value = s ? String(s) : '';
 }
-// datos del formulario distintos a los del viaje
+// valor de una casilla tal como se guardaría: placa y conductor en mayúsculas, el conductor con el nombre del registro (nunca un alias,
+// registro.js) y los números solo con sus cifras
+function valorForm(el){
+  const k = el.dataset.k; let val = el.value.trim();
+  if (['placa','conductor'].includes(k)) val = val.toUpperCase();
+  if (k === 'conductor' && val) val = nombreDelRegistro(val);
+  if ('num' in el.dataset) val = val.replace(/[^\d]/g, '');
+  return val;
+}
+const fotoForm = () => { const f = {}; $('#mForm').querySelectorAll('[data-k]').forEach(el => { f[el.dataset.k] = valorForm(el); }); return f; };
+// 9-dic (revisión, semana 2, F1): {id, n: la ventana, vals: valorForm de cada casilla al pintar}. Antes se comparaba con el viaje en
+// memoria y se mandaba lo que nadie tocó: una fecha con texto («por confirmar») que la casilla de fecha muestra vacía se borraba, una
+// tarifa con decimales o puntos se reescribía sin ellos (1500000.5 → 15000005) y, si una relectura había cambiado el viaje debajo de la
+// ventana, se devolvía a la base el valor viejo (la fecha y la observación de otra persona)
+let FOTO_FORM = null;
+// datos del formulario que la persona cambió: los que difieren de lo que la ventana mostró al abrir (FOTO_FORM)
 function cambiosForm(v){
-  const c = {};
+  const c = {}, foto = FOTO_FORM && FOTO_FORM.id === v.id ? FOTO_FORM.vals : null;
   $('#mForm').querySelectorAll('[data-k]').forEach(el => {
-    const k = el.dataset.k; let val = el.value.trim();
-    if (['placa','conductor'].includes(k)) val = val.toUpperCase();
-    // siempre el nombre del registro, nunca un alias (registro.js); abrir un viaje con un alias no cuenta como cambio
-    if (k === 'conductor' && val) { val = nombreDelRegistro(val); if (val === nombreDelRegistro(valorCampo(v, k))) return; }
-    if ('num' in el.dataset) val = val.replace(/[^\d]/g, '');
+    const k = el.dataset.k, val = valorForm(el);
+    if (foto && k in foto) { if (val !== foto[k]) c[k] = val; return; }
+    // sin foto (no debería pasar): como antes, contra el viaje; abrir un viaje con un alias del conductor no cuenta como cambio
+    if (k === 'conductor' && val && val === nombreDelRegistro(valorCampo(v, k))) return;
     if (val !== valorCampo(v, k)) c[k] = val;
   });
   return c;
@@ -6712,7 +7035,8 @@ function pintarCargaViaje(v){
   let c = $('#mCarga'); if (!c) { $('#mSub').insertAdjacentHTML('afterend', '<div id="mCarga" style="margin-top:8px"></div>'); c = $('#mCarga'); }
   c.innerHTML = htmlCargaConfirmada(v) + (!window.MODO_CLIENTE && v.operacion === 'EXPO' && !v.padre && v.patio ? `<div style="margin-top:6px"><button type="button" class="btn" data-relacion-patio="${esc(v.id)}" title="Arma la relación de reservas, placas y conductores del día para el patio, desde los viajes">✉ Relación para el patio</button></div>` : '');
 }
-function cerrar(){ $('#ov').classList.remove('open'); editId=null; }
+// 9-dic (revisión del conjunto, semana 2): lo que esperaba a que se cerrara la ventana se trae ya (datos.js alCerrarVentana)
+function cerrar(){ $('#ov').classList.remove('open'); editId=null; alCerrarVentana(); }
 $('#mStates').onclick = e => { const b=e.target.closest('button'); if(!b) return;
   if (b.dataset.enlace) return enviarEnlaceConductor(editId);   // asignacion.js
   if (b.dataset.sig) {   // siguiente paso: pone hoy en la fecha que hace avanzar la etapa y lleva al campo para revisarla y guardar
@@ -6731,6 +7055,7 @@ document.addEventListener('keydown', e => { if (e.key==='Escape') cerrar(); });
 $('#mSave').onclick = () => {
   const v = viajePorId(editId);
   let cambios = cambiosForm(v); const usuario = $('#mUsuario').value.trim();
+  const dePersona = {...cambios};   // 9-dic (revisión, semana 2): lo que la persona cambió en la ventana, antes de lo que agrega la causa
   const mov = fechasMovidas(v, cambios);
   let causaSel = null;   // causa con su respaldo y el correo que sale al guardar (causa.js)
   if (mov.length) {
@@ -6739,6 +7064,7 @@ $('#mSave').onclick = () => {
     if (causaSel.error) { $('#mCausa').classList.remove('hidden'); $('#mCausa').scrollIntoView({block: 'center', behavior: 'smooth'}); return toast(causaSel.error); }
     cambios = conCausa(v, cambios, mov, causaSel.causa, causaSel.detalle, usuario, causaSel.costo, causaSel.incidente, causaSel.respaldo);
   }
+  const agregar = sacarAgregar(cambios);   // 9-dic (revisión, semana 2, F4): lo que se suma en la base va aparte (datos.js paraEnviar)
   // la columna Estado de la base solo guarda las marcas (Novedad / Cancelado); la etapa sale de las fechas
   const marcaAntes = MARCAS.some(m=>m.k===v.estadoHoja) ? v.estadoHoja : '';
   if ((estadoSel||'') !== marcaAntes) cambios.estado = estadoSel || '';
@@ -6772,11 +7098,14 @@ $('#mSave').onclick = () => {
   // foto de la ventana al pulsar Guardar: si al terminar es otra, alguien siguió editando (formulario, Etapa, siguiente paso o causa)
   const fotoVentana = () => JSON.stringify([...document.querySelectorAll('#mForm [data-k], #mCausaCaja input, #mCausaCaja select, #mCausaCaja textarea')].map(el => el.type === 'checkbox' || el.type === 'radio' ? el.checked : el.value)) + '|' + (estadoSel || '');
   const btn = $('#mSave'), antes = btn.innerHTML, form = $('#mForm'), n = ventanaN, foto = fotoVentana();
+  const fotoEnviada = fotoForm();   // 9-dic (revisión, semana 2): lo que la ventana muestra al guardar (mientras guarda no se puede editar)
   btn.disabled = true; btn.textContent = 'Guardando…'; form.inert = true;
   const listo = () => { btn.disabled = false; btn.innerHTML = antes; if (ventanaN === n) form.inert = false; };
-  guardarCambio(editId, cambios, usuario, {revisado: true}).then(ok => {
+  guardarCambio(editId, cambios, usuario, {revisado: true, agregar, dePersona}).then(ok => {
     listo();
     if (ok === false) return;   // guardarCambio ya dijo por qué; lo escrito sigue en la ventana para corregir o reintentar
+    // 9-dic (revisión, semana 2): guardado con la ventana abierta: la foto pasa a lo guardado (el siguiente Guardar no lo repite)
+    if (FOTO_FORM && FOTO_FORM.id === idGuardado && FOTO_FORM.n === n) FOTO_FORM.vals = fotoEnviada;
     if (causaSel && causaSel.texto) enviarCambio(v, mov, causaSel, usuario);
     anotarCargaTrasGuardar(idGuardado, cambiosGuardados, usuario);
     if (ventanaN !== n || editId !== idGuardado) return;   // otra ventana (se cerró y se abrió otra mientras guardaba)
@@ -7363,7 +7692,9 @@ async function crearNacional(b, uid){
   const frase = j.repetido ? `Este viaje ya estaba creado: ${j.id}` : `Viaje nacional ${j.id} creado`;
   est('✓ ' + frase, 'var(--ok)'); toast(`${frase}: asigne placa y conductor`, 5000);
   if (b) await cerrarAccionEnCurso('nacional', `viaje nacional ${j.id} creado en el tablero`);
-  try { await cargar(); render(); } catch(e) { console.warn('Releer después de crear: ' + e); }
+  // 9-dic (revisión, semana 2): el servidor nuevo devuelve el viaje creado: se pone en pantalla sin releer la base (datos.js aplicarRespuesta)
+  // 9-dic (revisión del conjunto, semana 2): sin la relectura, el autocierre de las acciones LogxIA (aplicarDatos) se pide aquí
+  try { if (!aplicarRespuesta(j)) await cargar(); else if (!window.MODO_CLIENTE) setTimeout(autocerrarHechas, 0); render(); } catch(e) { console.warn('Releer después de crear: ' + e); }
   setTimeout(() => { $('#ovNacional')?.remove(); if (j.id) abrir(j.id); }, 800);
 }
 /* ---------- llenar datos desde correos (con revisión y aprobación) ---------- */
@@ -7508,7 +7839,9 @@ $('#subCrear').onclick = async () => {
     $('#ovSub').classList.remove('open');
     toast(j.repetido ? 'Este subviaje ya estaba creado' : 'Subviaje creado: complete el vehículo y los costos');
     // 27-nov (auditoría): lo que sigue ya no puede decir "No se pudo crear" de un subviaje que sí se creó
-    try { await cargar(); render(); cerrarAccionEnCurso('subviaje', 'subviaje creado en el tablero'); if (j.id && viajes.some(x=>x.id===j.id)) abrir(j.id); }
+    // 9-dic (revisión, semana 2): el servidor nuevo devuelve el subviaje y el padre (viajes): sin releer la base (datos.js aplicarRespuesta)
+    // 9-dic (revisión del conjunto, semana 2): sin la relectura, el autocierre de las acciones LogxIA (aplicarDatos) se pide aquí
+    try { if (!aplicarRespuesta(j)) await cargar(); else if (!window.MODO_CLIENTE) setTimeout(autocerrarHechas, 0); render(); cerrarAccionEnCurso('subviaje', 'subviaje creado en el tablero'); if (j.id && viajes.some(x=>x.id===j.id)) abrir(j.id); }
     catch(e) { console.warn('Después de crear el subviaje: ' + e); toast('Subviaje creado; el tablero no pudo recargar: recargue la página', 6000); }
   } catch(e) { toast('No se pudo crear el subviaje: ' + e.message); }
   $('#subCrear').disabled = false;
@@ -7721,10 +8054,12 @@ async function cancelarPorReckitt(id){
   if (!await preguntarSiNo(`¿Cancelar ${id} (${[v.pais, v.booking].filter(Boolean).join(' · ')})?\n\nEn la programación de ${mesTxt} (correo del ${c.fecha.slice(0, 10)}), Reckitt marcó este contenedor como CANCELADO.${can.x.anterior ? ' El cuadro más nuevo ya no lo trae.' : ''}${can.x.conMovimiento ? `\n\n⚠ ${v.placa ? 'Ya tiene vehículo (' + v.placa + ')' : 'Ya se ejecutó'}: confírmelo con Reckitt antes de cancelar.` : ''}`, 'Sí, cancelar el viaje')) return;
   const usuario = pedirUsuario('¿Quién eres? Queda como quien canceló el viaje'); if (!usuario) return;
   try {
-    const j = await api('update', {id, cambios: {situacion: 'Cancelado', estado: 'Cancelado', observacion: observacionCancelado(v, c, mesTxt)}, fuente: 'programacion',
+    const j = await enviarUpdate({id, cambios: {situacion: 'Cancelado', estado: 'Cancelado', observacion: observacionCancelado(v, c, mesTxt)}, fuente: 'programacion',
       usuario: `${usuario} (cancelado por Reckitt, programación ${mesTxt}, correo ${c.fecha.slice(0, 10)})`});
     if (!j.ok) throw new Error(j.error || 'error');
-    toast(`${id} cancelado`); await cargar(); render();
+    // 9-dic (revisión, semana 2): el servidor nuevo devuelve el viaje como quedó: sin releer la base (datos.js aplicarRespuesta)
+    // 9-dic (revisión del conjunto, semana 2): sin la relectura, el autocierre de las acciones LogxIA (aplicarDatos) se pide aquí
+    toast(`${id} cancelado`); if (!aplicarRespuesta(j, id)) await cargar(); else if (!window.MODO_CLIENTE) setTimeout(autocerrarHechas, 0); render();
   } catch(e) { toast('No se pudo cancelar: ' + e.message); }
 }
 // 19-nov ("no veo que el sistema pida cancelar los otros 2"): el aviso rojo de arriba de la Bandeja cancela de una vez todos los que Reckitt canceló
@@ -7734,18 +8069,21 @@ async function cancelarTodosPorReckitt(){
   if (!lista.length) return toast('No hay viajes por cancelar sin revisar');
   if (!await preguntarSiNo(`¿Cancelar ${lista.length === 1 ? 'este viaje' : 'estos ' + lista.length + ' viajes'}?\n\nReckitt los marcó CANCELADO en su programación:\n\n${lista.map(([id, can]) => `• ${id} · ${[can.x.v.pais, can.x.v.booking].filter(Boolean).join(' · ')}`).join('\n')}`, `Sí, cancelar ${lista.length === 1 ? 'el viaje' : 'los ' + lista.length}`)) return;
   const usuario = pedirUsuario('¿Quién eres? Queda como quien canceló los viajes'); if (!usuario) return;
-  let hechos = 0;
+  let hechos = 0, releer = false;   // 9-dic (revisión, semana 2): se relee solo si una respuesta no trajo el viaje (servidor anterior) o algo falló
   try {
     for (const [id, can] of lista) {
       const c = cuadroQueCancela(can), mesTxt = mesDeCuadro(c);
-      const j = await api('update', {id, cambios: {situacion: 'Cancelado', estado: 'Cancelado', observacion: observacionCancelado(can.x.v, c, mesTxt)}, fuente: 'programacion',
+      const j = await enviarUpdate({id, cambios: {situacion: 'Cancelado', estado: 'Cancelado', observacion: observacionCancelado(can.x.v, c, mesTxt)}, fuente: 'programacion',
         usuario: `${usuario} (cancelado por Reckitt, programación ${mesTxt}, correo ${c.fecha.slice(0, 10)})`});
       if (!j.ok) throw new Error(`${id}: ${j.error || 'error'}`);
+      if (!aplicarRespuesta(j, id)) releer = true;
       hechos++;
     }
     toast(`${hechos} cancelado${hechos === 1 ? '' : 's'}`);
-  } catch(e) { toast(`Se cancelaron ${hechos} de ${lista.length}: ${e.message}`, 8000); }
-  await cargar(); render();
+  } catch(e) { releer = true; toast(`Se cancelaron ${hechos} de ${lista.length}: ${e.message}`, 8000); }
+  // 9-dic (revisión del conjunto, semana 2): sin relectura, el autocierre de las acciones LogxIA que hacía aplicarDatos se pide aquí
+  if (releer) await cargar(); else if (!window.MODO_CLIENTE) setTimeout(autocerrarHechas, 0);
+  render();
 }
 const abrirCuadroDeViaje = id => { const can = canceladosEnCuadro().get(id) || lugarDistintoEnCuadro().get(id); if (can) abrirProgramacion(can.c); };
 
@@ -7767,9 +8105,10 @@ async function cambiarLugarPorCuadro(id){
   if (!await preguntarSiNo(`¿Cambiar el lugar de llenado de ${id} a ${nuevo}?\n\nEl cuadro de Jhonier del ${cuadroTxt(c)} dice ${nuevo}; el viaje dice ${lugarTxt(f.lugar.antes)}.\n\nLa observación del viaje queda: «${obs || '(vacía)'}»${v.placa ? `\n\nAvísele al conductor (${v.placa}${v.conductor ? ', ' + v.conductor : ''}).` : ''}`, `Sí, cambiar a ${nuevo}`)) return;
   const usuario = pedirUsuario('¿Quién eres? Queda como quien cambió el lugar de llenado'); if (!usuario) return;
   try {
-    const j = await api('update', {id, cambios: {observacion: obs}, fuente: 'programacion', usuario: `${usuario} (lugar, cuadro ${c.fecha.slice(5, 10)})`});   // cabe en 60 caracteres
+    const j = await enviarUpdate({id, cambios: {observacion: obs}, fuente: 'programacion', usuario: `${usuario} (lugar, cuadro ${c.fecha.slice(5, 10)})`});   // cabe en 60 caracteres
     if (!j.ok) throw new Error(j.error || 'error');
-    toast(`${id}: se llena en ${nuevo}${v.placa ? ' · avísele al conductor' : ''}`, 6000); await cargar(); render();
+    // 9-dic (revisión, semana 2): el servidor nuevo devuelve el viaje como quedó: sin releer la base (datos.js aplicarRespuesta)
+    toast(`${id}: se llena en ${nuevo}${v.placa ? ' · avísele al conductor' : ''}`, 6000); if (!aplicarRespuesta(j, id)) await cargar(); else if (!window.MODO_CLIENTE) setTimeout(autocerrarHechas, 0); render();   // 9-dic (revisión del conjunto, semana 2): el autocierre que hacía la relectura
   } catch(e) { toast('No se pudo cambiar: ' + e.message); }
 }
 
@@ -8112,6 +8451,11 @@ async function aplicarProgramacion(op){
   const quedan = PROG.filas.filter((f, i) => pendientePorAccion(f, P) && !marcadas.has(String(i))).length;
   const c = PROG.c, viejo = PROG.viejo, mesTxt = mesDeCuadro(c), quien = `${usuario} (programación ${mesTxt}, correo ${c.fecha.slice(0, 10)})`;
   const post = b => api(b.action, {...b, usuario: quien});
+  // 9-dic (revisión, semana 2): cada 'update' pasa por datos.js enviarUpdate (mide el tiempo) y su respuesta se pone en pantalla; al final
+  // se relee la base solo si alguna respuesta no trajo el viaje (servidor anterior). Antes se releía siempre (12-18 s)
+  // 9-dic (revisión, semana 2): completo = los cambios con todo, por si el servidor resulta ser el anterior (datos.js enviarUpdate)
+  const postUpdate = (b, completo) => enviarUpdate({...b, usuario: quien}, completo);
+  let releer = false;
   const btnAplicar = $('#progAplicar'); if (btnAplicar) btnAplicar.disabled = true;
   let omitidas = 0;   // filas que la persona dejó sin aplicar al volver en la revisión de números
   try {
@@ -8124,6 +8468,7 @@ async function aplicarProgramacion(op){
       // 27-nov: si la respuesta se pierde y se vuelve a aplicar lo mismo, el servidor devuelve los que ya creó (uid = este cuadro y estas filas)
       const j = await post({action:'nuevos', operacion:'EXPO', lista, uid: uidDe(c.msgId + '|' + JSON.stringify(lista))});
       if (!j.ok) throw new Error(j.error || 'no se crearon');
+      if (!aplicarRespuesta(j)) releer = true;   // el servidor nuevo devuelve los viajes creados (viajes)
     }
     for (const f of sel.filter(f => f.accion!=='crear')) {
       const i = PROG.filas.indexOf(f), causa = (document.querySelector(`.prog-causa[data-pc="${i}"]`) || {}).value || 'Cliente (Reckitt)';
@@ -8137,17 +8482,23 @@ async function aplicarProgramacion(op){
       // respaldo: el propio correo de la programación de Reckitt (causa Cliente); las otras causas quedan como se eligieron
       if (mov.length) ch = conCausa(f.v, ch, mov, causa, `Programación ${mesTxt} actualizada (correo ${(f.de || c).fecha.replace('T', ' ')})`, usuario, '', '',
         responsable(causa) === 'Reckitt' ? `correo · Programación ${mesTxt} · ${c.firma || 'Reckitt'}` : '');
+      // 9-dic (revisión, semana 2, F4): la línea de reprogramación se suma en la base a la que haya (datos.js paraEnviar)
+      const env = paraEnviar(ch, sacarAgregar(ch));
       // fuente programación: sus fechas son planes; aunque sean de hoy o pasadas no confirman ningún paso (Base.gs)
-      const j = await post({action:'update', id: f.v.id, cambios: ch, fuente: 'programacion'});
+      const j = await postUpdate({id: f.v.id, cambios: env.cambios, ...(env.agregar ? {agregar: env.agregar} : {}), fuente: 'programacion'}, env.completo);
       if (!j.ok) throw new Error(`${f.v.id}: ${j.error || 'error'}`);
+      if (!aplicarRespuesta(j, f.v.id)) releer = true;
     }
     // cancelar el viaje de lo que Reckitt canceló: STATUS y marca Estado en Cancelado; la observación dice por qué y conserva la anterior
     for (const x of canSel) {
-      const j = await post({action:'update', id: x.v.id, cambios: {situacion: 'Cancelado', estado: 'Cancelado', observacion: observacionCancelado(x.v, x.de || c, mesTxt)}, fuente: 'programacion'});
+      const j = await postUpdate({id: x.v.id, cambios: {situacion: 'Cancelado', estado: 'Cancelado', observacion: observacionCancelado(x.v, x.de || c, mesTxt)}, fuente: 'programacion'});
       if (!j.ok) throw new Error(`${x.v.id}: ${j.error || 'error'}`);
+      if (!aplicarRespuesta(j, x.v.id)) releer = true;
     }
     toast(`Programación aplicada: ${crear.length} creados, ${sel.length - crear.length - omitidas} actualizados${canSel.length ? `, ${canSel.length} cancelado${canSel.length === 1 ? '' : 's'}` : ''}${omitidas ? ` · ${omitidas} sin aplicar por la revisión de números` : ''}`);
-    await cargar(); render();
+    // 9-dic (revisión del conjunto, semana 2): sin relectura, el autocierre de las acciones LogxIA que hacía aplicarDatos se pide aquí
+    if (releer) await cargar(); else if (!window.MODO_CLIENTE) setTimeout(autocerrarHechas, 0);
+    render();
     if (quedan + omitidas) { accionEnCurso = null; toast(`Quedan ${quedan + omitidas} ${quedan + omitidas === 1 ? 'viaje' : 'viajes'} por actualizar: la acción sigue pendiente`, 6000); }
     else cerrarAccionEnCurso('programacion', `${rapido ? 'LogxIA aplicó la programación' : 'programación aplicada en el tablero'} (${crear.length} creados, ${sel.length - crear.length} actualizados)`);
     PROG = {c, viejo, accion, ...compararVigente(c)}; pintarProgramacion();
@@ -8313,7 +8664,10 @@ async function crearExpoDesdeCorreo(c){
     if (!j.ok) throw new Error(j.error || 'error');
     c.viajeId = j.id; c.enBase = {operacion:'EXPO'}; pintarBarrido();
     toast(`Exportación ${j.id} creada: queda arriba como NUEVO; complete patio, fechas y vehículo`);
-    await cargar(); render();
+    // 9-dic (revisión, semana 2): el servidor nuevo devuelve el viaje creado: se pone en pantalla sin releer la base (datos.js aplicarRespuesta)
+    // 9-dic (revisión del conjunto, semana 2): sin la relectura, el autocierre de las acciones LogxIA (que corría en aplicarDatos) se pide aquí
+    if (!aplicarRespuesta(j)) await cargar(); else if (!window.MODO_CLIENTE) setTimeout(autocerrarHechas, 0);
+    render();
     cerrarAccionEnCurso('viaje', `viaje ${j.id} creado en el tablero`);
   } catch(e) { toast('No se pudo crear la exportación: ' + e.message); }
 }
@@ -8344,10 +8698,14 @@ async function crearDesdeCorreo(c, cont){
     if (!j.ok) throw new Error(j.error || 'error');
     if (!extra) { c.viajeId = j.id; pintarBarrido(); }
     toast(`Viaje ${j.id} creado: queda arriba como NUEVO hasta que alguien lo tome${extra ? ` · falta su fecha de entrega: el correo trae una fecha por contenedor` : ''}`);
-    await cargar(); render();
+    // 9-dic (revisión, semana 2): el servidor nuevo devuelve el viaje creado (también si ya estaba creado): sin releer la base
+    // 9-dic (revisión del conjunto, semana 2): y el autocierre de las acciones LogxIA que antes hacía esa relectura (aplicarDatos)
+    if (!aplicarRespuesta(j)) await cargar(); else if (!window.MODO_CLIENTE) setTimeout(autocerrarHechas, 0);
+    render();
     if (!BARRIDO_CONT || BARRIDO_CONT === contenedorReal(contenedor)) cerrarAccionEnCurso('viaje', `viaje ${j.id} creado en el tablero`);
     // 13-nov: "su solicitud ha sido procesada": vista previa del aviso a quien lo pidió (con Gallego y ETP en copia); no sale sin revisarlo
-    // 13-nov (primer envío real): la hoja tarda unos segundos en devolver el viaje recién creado; sin esperarlo, la vista previa no se abría
+    // 13-nov (primer envío real): la hoja tarda unos segundos en devolver el viaje recién creado; sin esperarlo, la vista previa no se abría.
+    // 9-dic (semana 2): con el viaje en la respuesta ya está en pantalla y no se espera nada; el bucle queda para el servidor anterior
     for (let i = 0; i < 6 && !viajePorId(j.id); i++) { await new Promise(r => setTimeout(r, 1500)); await cargar(); render(); }
     if (!viajePorId(j.id)) return toast(`Viaje ${j.id} creado, pero el tablero aún no lo muestra: recargue la página y avise a quien lo pidió a mano`);
     $('#ovBarrido').classList.remove('open'); abrirDevolucion(j.id, true, 'viaje');
@@ -9338,6 +9696,19 @@ function pintarParaDevolucion(){
 }
 const destinatariosDevolucion = () => [...document.querySelectorAll('#devDest [data-dest]')].filter(c => c.checked).map(c => c.dataset.dest)
   .concat($('#devOtros').value.split(/[,;\s]+/).map(x => x.trim()).filter(x => /^[\w.+-]+@[\w-]+(\.[\w-]+)+$/.test(x)));
+// 9-dic (revisión del conjunto, semana 2): con el servidor nuevo la tirilla ya no relee la base (aplicarRespuesta pone la fecha, la nota y
+// los pasos confirmados), pero antes esa relectura también cerraba sola la acción LogxIA «devolver vacío / subir tirilla» y traía la
+// novedad «Cambio» y la fila del Historial: la acción seguía pendiente en Acciones y en Mi turno y la línea de tiempo salía sin la
+// tirilla. Ahora: el autocierre al momento (decide con los viajes ya al día; autocerrarHechas no corre dos veces a la vez) y la
+// relectura pedida sin esperar, aunque la versión no cambie (datos.js releerPronto: al cerrar la ventana del viaje, si quedó abierta)
+// 9-dic (revisión del conjunto, semana 2, segunda vuelta): eso no alcanzaba con la ventana del viaje abierta (el caso de siempre: se
+// sube la tirilla desde el viaje y la ventana se vuelve a abrir con la fecha): la relectura quedaba para después de cerrarla y la línea
+// de tiempo seguía sin la tirilla. Por eso se llama DESPUÉS de abrir(DEV_ID): con la ventana del viaje abierta, se relee por detrás y
+// se vuelve a pintar al terminar si la persona no tocó nada (datos.js releerYRepintarVentana); sin ella, como antes (releerPronto)
+function trasRespuestaDev(id){
+  if (!window.MODO_CLIENTE) setTimeout(autocerrarHechas, 0);
+  if (id && editId === id) releerYRepintarVentana(id); else releerPronto();
+}
 async function guardarDevolucion(){
   const usuario = pedirUsuario(); if (!usuario || (!DEV_ARCHIVO && !DEV_SOLO)) return;
   const enviar = DEV_SOLO || $('#devEnviar').checked, b = $('#devGuardar');
@@ -9364,11 +9735,14 @@ async function guardarDevolucion(){
       await cargar(); render(); if (editId === DEV_ID) abrir(DEV_ID); b.disabled = false; return;
     }
     if (!j.ok) throw new Error(j.error || 'error');
-    if (DEV_SOLO) { if (!j.envio || !j.envio.ok) throw new Error(j.envio ? j.envio.error : 'no salió'); $('#ovDev').classList.remove('open'); toast((DEV_MODO === 'viaje' ? '✓ Aviso enviado: el viaje quedó creado y avisado' : '✓ Aviso enviado con la tirilla') + ya + (j.aviso ? ' · ' + j.aviso : ''), 6000); await cargar(); render(); if (editId === DEV_ID) abrir(DEV_ID); b.disabled = false; return; }
+    if (DEV_SOLO) { if (!j.envio || !j.envio.ok) throw new Error(j.envio ? j.envio.error : 'no salió'); $('#ovDev').classList.remove('open'); toast((DEV_MODO === 'viaje' ? '✓ Aviso enviado: el viaje quedó creado y avisado' : '✓ Aviso enviado con la tirilla') + ya + (j.aviso ? ' · ' + j.aviso : ''), 6000);
+      // 9-dic (revisión, semana 2): el servidor nuevo devuelve la novedad del aviso o la nota escrita (campos): sin releer la base (datos.js)
+      const alDia = aplicarRespuesta(j, DEV_ID); if (!alDia) await cargar(); render(); if (editId === DEV_ID) abrir(DEV_ID); if (alDia) trasRespuestaDev(DEV_ID); b.disabled = false; return; }
     $('#ovDev').classList.remove('open');
     const hecho = esTirillaExpo(viajePorId(DEV_ID) || {}) ? 'Entregado en puerto' : 'Vacío devuelto';
     toast((j.envio ? (j.envio.ok ? `✓ ${hecho} y aviso enviado` + (j.envio.hilo ? ' en el correo del proceso' : '') : '✓ Guardado, pero el aviso no salió: ' + j.envio.error) : `✓ ${hecho} con su tirilla`) + ya, 6000);
-    await cargar(); render(); if (editId === DEV_ID) abrir(DEV_ID);
+    // 9-dic (revisión, semana 2): el servidor nuevo devuelve la fecha y la nota escritas (campos) y los pasos confirmados: sin releer la base
+    const alDia = aplicarRespuesta(j, DEV_ID); if (!alDia) await cargar(); render(); if (editId === DEV_ID) abrir(DEV_ID); if (alDia) trasRespuestaDev(DEV_ID);   // trasRespuestaDev después de abrir (ver arriba)
   } catch (e) { toast('No se pudo guardar: ' + e.message, 6000); }
   b.disabled = false; $('#devEnviar').onchange(); actualizarBotonDev();
 }
@@ -9435,7 +9809,7 @@ montarDevolucion();
 // Al recargar guarda la vista, el modo, los filtros y el punto de la página (sessionStorage rkt-estado) e inicio.js los devuelve:
 // se ve igual que antes. La dirección nueva (?v=<nueva>) evita la copia guardada del navegador y de GitHub Pages. La sesión
 // "Ingresar como" se conserva. En la copia local sin publicar (app/index.html) no hace nada.
-const VERSION_TABLERO = '75a908ae47';
+const VERSION_TABLERO = '890f2ab40e';
 const REVISAR_VERSION_MIN = 5;
 const ocupado = () => !!document.querySelector('.ov.open, #chat.open') || !!($('#mNCambios') && $('#mNCambios').textContent);
 // lo que se ve ahora (vista, modo, filtros, punto de la página), para dejarlo igual después de recargar (inicio.js restaurarEstado)
@@ -11044,9 +11418,11 @@ async function confirmarChat(btn){
     if (causaSel.error) return toast(causaSel.error);
     ch = conCausa(v, ch, mov, causaSel.causa, causaSel.detalle, usuario, '', '', causaSel.respaldo);
   }
+  // 9-dic (revisión, semana 2, F4): la línea de reprogramación se suma en la base a la que haya, no reemplaza la celda (datos.js paraEnviar)
+  const agregar = sacarAgregar(ch);
   caja.querySelectorAll('button,input,select').forEach(x => x.disabled = true);
   // lo que propone el chat se guarda como plan: confirmar que un paso se hizo es un clic aparte (confirmar.js)
-  const ok = await guardarCambio(v.id, ch, usuario + ' (chat LogxIA)', {confirma: false, origen: 'El chat de LogxIA'});
+  const ok = await guardarCambio(v.id, ch, usuario + ' (chat LogxIA)', {confirma: false, origen: 'El chat de LogxIA', agregar});
   if (ok === false) return burbuja('No guardé nada: el cambio no se aceptó o usted volvió en la revisión. Puede intentarlo de nuevo.', 'bot');
   if (causaSel && causaSel.texto) enviarCambio(v, mov, causaSel, usuario);
   burbuja(`✅ Guardado en <b>${esc(v.placa || v.id)}</b>: ${Object.keys(ch).filter(k => k!=='reprog' && !/^plan/.test(k)).map(k => esc(etiquetaCampo(v, k))).join(', ')}${causaSel ? ` (causa: ${esc(causaSel.causa)})` : ''}. Queda en el Historial a nombre de ${esc(usuario)}.`, 'bot');
