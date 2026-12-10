@@ -4750,7 +4750,7 @@ function renderGbar(){
   const tabOp = ([o, t], grande) => `<button type="button" class="bj-op ${grande ? 'grande' : 'chica'} ${G.op === o ? 'on' : ''}" data-gop="${o}">${typeof textoOp === 'function' ? textoOp(o, t) : t} <span class="bj-opn">${cuentaCon({op:o})}</span></button>`;
   $('#gbar').innerHTML = `<div class="bj-ops g-ops">${OPS_T.map(x => tabOp(x, true)).join('')}<div class="bj-ops-chicas">${tabOp(['', 'Todas'])}${!window.MODO_CLIENTE && G.op === 'NACIONAL' ? `<button type="button" class="bj-op chica" onclick="nuevoNacional(null)" title="Recoger estibas en ERCOL, traslados dentro de Colombia">＋ Viaje nacional</button>` : ''}</div></div>
     <b>Filtros</b>${chipsGlobales()}${avisoNuevos()}<span class="sub" style="margin-left:auto">Mostrando <b>${visibles().length}</b> viaje${visibles().length===1?'':'s'}${
-      Object.keys(FILTROS_INICIO).some(k => String(G[k]||'') !== String(FILTROS_INICIO[k])) ? ` · <button type="button" class="link" onclick="limpiarFiltros()">Limpiar filtros</button>` : ''} · aplican a Torre de Control, Viajes y Motonaves</span>`;
+      Object.keys(FILTROS_INICIO).some(k => String(G[k]||'') !== String(FILTROS_INICIO[k])) ? ` · <button type="button" class="link" onclick="limpiarFiltros()">Limpiar filtros</button>` : ''} · aplican a Torre de Control, Tráfico (menos STATUS), Viajes y Motonaves</span>`;
   $('#gViajes').innerHTML = chipsGlobales();
   if (typeof decorarGbar === 'function') decorarGbar();   // tipos.js: botón Filtros plegable en el celular
 }
@@ -6197,13 +6197,37 @@ function mapaTf(L){
   return `<div class="tm"><div class="tm-mapa"><div class="tm-ctl"><button type="button" class="${vista === 'cali' ? 'on' : ''}" data-tf-mapa="cali">Cali</button><button type="button" class="${vista === 'valle' ? 'on' : ''}" data-tf-mapa="valle">Cali – Buenaventura</button><button type="button" class="${vista === 'col' ? 'on' : ''}" data-tf-mapa="col">Colombia</button>
     <span class="tm-ley"><i class="ok"></i>va bien <i class="ambar"></i>aviso <i class="rojo"></i>retrasado o alerta <i class="sinsenal"></i>sin señal · línea punteada = hacia su próxima parada</span></div>${mapa}</div>${panel}</div>`;
 }
+// 10-dic (el usuario: «en Tráfico los filtros no cambian las tarjetas, se siguen viendo las mismas»; «sí» a arreglarlo): la pestaña de
+// operación y los filtros de la barra también aplican aquí (antes Tráfico partía de todos los viajes). STATUS no: Tráfico tiene su propia
+// regla de qué va en ruta. Un subviaje se filtra por los datos de su viaje principal (los filtros de listas solo miran viajes principales).
+// Revisión: un subviaje cuyo principal no aparece o está cancelado solo se filtra por la operación (si no, quedaba oculto sin filtro alguno);
+// y con 📆 Reunión cuenta también el urbano del subviaje (su fecha está en el subviaje, no en el principal).
+function enFiltroTrafico(x){
+  const v = x.sub ? viajePorId(x.v.padre) : x.v;
+  if (!v || (x.sub && cancelado(v))) return !G.op || x.v.operacion === G.op;
+  const antes = G; let ok;
+  G = {...G, sit: '', dia: ''};
+  try { ok = enGlobal(v); } finally { G = antes; }
+  return ok && (!G.dia || enReunion(v) || (x.sub && enReunion(x.v)));
+}
+// ¡Ojo! renderTrafico declara su propio «const G» (las geometrías del mapa): todo lo que lea los filtros (G global) va en funciones de afuera
+const deOpTrafico = x => !G.op || x.v.operacion === G.op;
+function limpiarFiltrosTrafico(){ Object.assign(G, {...FILTROS_INICIO, op: G.op}); render(); }   // se mantiene la pestaña de operación
 function renderTrafico(){
   const c = document.getElementById('trafico'), b = document.querySelector('#nav [data-v="trafico"]'); if (!c) return;
   if (c.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;   // alguien está anotando una salida: no se le borra lo escrito
   if (b) b.classList.toggle('hidden', !!window.MODO_CLIENTE);
   if (window.MODO_CLIENTE || !claveActual()) { c.innerHTML = ''; return; }
-  const L = vehiculosTrafico(), nAl = L.filter(x => x.rojo).length, n = document.getElementById('nTraf');
-  if (n) n.textContent = nAl || '';
+  // el número rojo de la pestaña cuenta todos los vehículos en rojo, con o sin filtros; si los filtros esconden alguno, se avisa arriba
+  const T = vehiculosTrafico(), L = T.filter(enFiltroTrafico), nRojoTodos = T.filter(x => x.rojo).length, nAl = L.filter(x => x.rojo).length, n = document.getElementById('nTraf');
+  if (n) n.textContent = nRojoTodos || '';
+  // revisión: la pestaña de operación no cuenta como filtro escondido (se ve arriba). Si los otros filtros esconden vehículos, se dice cuántos y
+  // «Limpiar filtros» los quita sin cambiar de pestaña (limpiarFiltros pasaba a «Todas» y la Bandeja quedaba en otra operación).
+  // Los que están en rojo en otras operaciones se avisan aparte: el número rojo de la pestaña Tráfico los cuenta
+  const enOp = T.filter(deOpTrafico);   // deOpTrafico va afuera: aquí G es el mapa de geometrías (const G más abajo), no los filtros
+  const ocultos = enOp.length - L.length, rojoOculto = enOp.filter(x => x.rojo).length - nAl, rojoOtras = T.filter(x => x.rojo && !deOpTrafico(x)).length;
+  const avisoFiltro = (!ocultos ? '' : ` · <span class="sub">${ocultos} ${ocultos === 1 ? 'vehículo oculto' : 'vehículos ocultos'} por los filtros</span>${rojoOculto ? ` <b style="color:var(--bad)">(${rojoOculto} en rojo)</b>` : ''} <button type="button" class="link" onclick="limpiarFiltrosTrafico()">Limpiar filtros</button>`)
+    + (rojoOtras ? ` · <b style="color:var(--bad)">${rojoOtras} en rojo en otras operaciones</b>` : '');
   const conGps = L.filter(x => x.g).length;
   const G = new Map(L.map(x => [x, geomTf(x)])), maxF = Math.max(0.5, ...[...G.values()].map(g => escalaKm(g.total)));   // misma escala de km para todas las líneas
   const fila = x => { const {v, g, est, plan, gv} = x, sig = plan && plan.puntos.find(p => !p.paso);
@@ -6225,11 +6249,11 @@ function renderTrafico(){
       ${planViajeHtml(x)}
       ${plan ? `<div class="tf-ruta">${plan.puntos.map(p => `<span class="tf-p${p.paso ? ' ok' : p === sig ? ' ya' : ''}" title="${p.paso ? 'Ya pasó' : 'Estimado: ' + esc(horaTf(p.llega)) + ' · a ' + p.km + ' km'}"><i></i>${esc(p.nombre)}${!p.paso ? `<small>${esc(horaTf(p.llega))}</small>` : ''}</span>`).join('')}</div>` : ''}
     </div>`; };
-  c.innerHTML = `<div class="tf-top"><b>${L.length} ${L.length === 1 ? 'vehículo' : 'vehículos'} en seguimiento</b> · ${conGps} con GPS${nAl ? ` · <b style="color:var(--bad)">${nAl} en rojo: atender</b>` : ' · <b style="color:var(--ok)">ninguno en rojo</b>'}
+  c.innerHTML = `<div class="tf-top"><b>${L.length} ${L.length === 1 ? 'vehículo' : 'vehículos'} en seguimiento</b> · ${conGps} con GPS${nAl ? ` · <b style="color:var(--bad)">${nAl} en rojo: atender</b>` : ' · <b style="color:var(--ok)">ninguno en rojo</b>'}${avisoFiltro}
       <span class="sub">Horario de manejo ${TRAFICO.desde} a. m. a ${TRAFICO.hasta - 12} p. m. · detención no planeada desde ${TRAFICO.detenidoMin} min · el GPS se lee cada 10 minutos · los tiempos son estimados · las líneas están a escala de kilómetros (logarítmica): la de un viaje largo es más larga</span>
       <button type="button" class="btn" data-gc-abrir title="Guardar el usuario y la clave de un GPS (Simon GPS) o ver cómo va cada conexión">Conexiones de GPS</button></div>
     <div class="tf-vista"><button type="button" class="${TF_VISTA === 'lineas' ? 'on' : ''}" data-tf-vista="lineas">Líneas</button><button type="button" class="${TF_VISTA === 'crono' ? 'on' : ''}" data-tf-vista="crono">Cronograma</button><button type="button" class="${TF_VISTA === 'mapa' ? 'on' : ''}" data-tf-vista="mapa">Mapa</button></div>
-    ${!L.length ? '<p class="sub">No hay vehículos en ruta ni con GPS en este momento.</p>' : TF_VISTA === 'crono' ? cronogramaTf(L) : TF_VISTA === 'mapa' ? mapaTf(L) : (ctx => L.map(x => filaLeanTf(x, fila(x), ctx)).join(''))({G, maxF})}`;
+    ${!L.length ? `<p class="sub">${T.length ? 'Ningún vehículo en ruta con estos filtros.' : 'No hay vehículos en ruta ni con GPS en este momento.'}</p>` : TF_VISTA === 'crono' ? cronogramaTf(L) : TF_VISTA === 'mapa' ? mapaTf(L) : (ctx => L.map(x => filaLeanTf(x, fila(x), ctx)).join(''))({G, maxF})}`;
 }
 /* ---------- gps-conexiones.js · Conexiones de GPS (15-nov-2026) ----------
  * Capa: pantalla. Pedido del usuario: una empresa de GPS (Simon GPS, de Visualsat) que no comparte enlaces: "crean un módulo que escriba
@@ -8699,9 +8723,12 @@ function pintarBarrido(){
   const fila = (c, i) => {
     let estado = '', botones = '';
     // un pedido con varios contenedores es un viaje por contenedor: lo que aún no tiene viaje se crea uno por uno (22-nov, pedido 11682)
-    const faltan = contenedoresDeCorreo(c).filter(x => c.viajeId || x !== contenedorReal(c.contenedor)), porContenedor = !c.viajeId && faltan.length >= 2 && !c.contenedor;
     // 3-dic (IMPO-032, dominio avisoHiloCorreo): si el correo sin viaje puede no ser una orden nueva, se dice por qué y ningún botón de crear es el principal
     const aviso = c.viajeId || c.tipo === 'Programación' || c.tipo === 'Comodato' ? '' : avisoHiloCorreo(c);
+    // 10-dic: con 2 o más contenedores, el aviso «trae N contenedores: se crearán N viajes» y un solo botón (bloqueContenedores); reemplaza
+    // los botones sueltos «Crear viaje del contenedor X» y el «Crear importación» de esa fila
+    const K = bloqueContenedores(c, i, aviso);
+    const faltan = K ? [] : contenedoresDeCorreo(c).filter(x => (c.viajeId || x !== contenedorReal(c.contenedor)) && !recienCreado(x)), porContenedor = !c.viajeId && faltan.length >= 2 && !c.contenedor;
     const btnC = x => `<button class="btn${aviso ? '' : ' primary'}" style="margin:4px 4px 0 0;padding:3px 10px" data-act="crearcont" data-i="${i}" data-c="${x}">Crear viaje del contenedor ${x}</button>`;
     if (c.viajeId) {
       const ch = cambiosDeCorreo(c), n = Object.keys(ch).length, prot = citaProtegidaDe(c);
@@ -8716,13 +8743,16 @@ function pintarBarrido(){
     } else if (c.tipo === 'Comodato') {
       estado = '<span class="sub">Dato de devolución</span>';
     } else {
-      estado = `<span style="color:var(--bad);font-weight:600">${c.tipo==='Nueva exportación' ? 'Booking' : 'Pedido'} no está en la base</span>`;
-      if (aviso) estado += `<br><span style="color:var(--warn);font-weight:600">⚠ Puede no ser una orden nueva: ${esc(aviso)}.</span><br><span class="sub">Lea el correo. Si es una pregunta o un reclamo sobre una operación anterior, no cree nada: responda el correo o cierre su acción en la Bandeja, si la hay.</span>`;
-      botones = porContenedor ? '' : btn(c.tipo==='Nueva exportación' ? 'Crear exportación' : 'Crear importación', 'crear', i, !aviso);
+      // con varios contenedores y alguno ya con viaje, el pedido sí está en la base (la lista de contenedores lo muestra)
+      if (!(K && K.alguno)) estado = `<span style="color:var(--bad);font-weight:600">${c.tipo==='Nueva exportación' ? 'Booking' : 'Pedido'} no está en la base</span>`;
+      if (aviso) estado += `${estado ? '<br>' : ''}<span style="color:var(--warn);font-weight:600">⚠ Puede no ser una orden nueva: ${esc(aviso)}.</span><br><span class="sub">Lea el correo. Si es una pregunta o un reclamo sobre una operación anterior, no cree nada: responda el correo o cierre su acción en la Bandeja, si la hay.</span>`;
+      botones = K || porContenedor ? '' : btn(c.tipo==='Nueva exportación' ? 'Crear exportación' : 'Crear importación', 'crear', i, !aviso);
     }
+    if (K) estado += K.html;
     // con algo por crear y sin empresa conocida: la lista para elegirla, antes de los botones
-    if (!empresaDelCorreo(c) && (faltan.length || (!c.viajeId && c.tipo !== 'Programación' && c.tipo !== 'Comodato'))) estado += selectorEmpresa(c, i);
-    if (faltan.length) { estado += `${estado ? '<br>' : ''}<span style="color:var(--bad);font-weight:600">Falta el viaje de ${faltan.length === 1 ? 'otro contenedor' : faltan.length + ' contenedores'} de este pedido</span>`; botones += faltan.filter(x => !(!c.viajeId && x === contenedorReal(c.contenedor))).map(btnC).join(''); }
+    if (!empresaDelCorreo(c) && (K ? K.porCrear.length : (faltan.length || (!c.viajeId && c.tipo !== 'Programación' && c.tipo !== 'Comodato')))) estado += selectorEmpresa(c, i);
+    if (K) botones = K.boton + botones;
+    else if (faltan.length) { estado += `${estado ? '<br>' : ''}<span style="color:var(--bad);font-weight:600">Falta el viaje de ${faltan.length === 1 ? 'otro contenedor' : faltan.length + ' contenedores'} de este pedido</span>`; botones += faltan.filter(x => !(!c.viajeId && x === contenedorReal(c.contenedor))).map(btnC).join(''); }
     botones += btn('Ver correo', 'ver', i);
     const D = c.docs || {};
     const datos = [c.booking && 'BK '+c.booking, c.rbhy, c.pais, c.do && 'DO '+c.do, c.pedido && 'PO '+c.pedido, c.contenedor].filter(Boolean).map(esc).join(' · ')
@@ -8748,7 +8778,47 @@ async function aplicarDesdeCorreo(c){
 }
 // 27-nov: cada viaje que se crea desde un correo lleva su identificador de envío (uno por correo y contenedor mientras la ventana esté
 // abierta): si la respuesta se pierde y se vuelve a presionar, el servidor devuelve el que ya creó (Base.gs viajeYaCreado_)
-const uidDeCorreo = (c, cont) => { c.uids = c.uids || {}; return c.uids[cont || ''] || (c.uids[cont || ''] = uidNuevo()); };
+// 10-dic (revisión: «pide crear el viaje del contenedor… ¿es duplicado?»): la clave va por el contenedor limpio, para que el mismo contenedor
+// escrito de dos maneras («MRSU 500834-0» y «MRSU5008340») no dé dos identificadores y dos viajes
+const uidDeCorreo = (c, cont) => { const k = contenedorReal(cont) || cont || ''; c.uids = c.uids || {}; return c.uids[k] || (c.uids[k] = uidNuevo()); };
+// contenedores con viaje recién creado desde esta ventana (10 minutos): la lista no los vuelve a ofrecer mientras el viaje nuevo no esté en
+// pantalla. Antes, al crear, la fila se repintaba antes de que el viaje entrara a la lista y ofrecía «Crear viaje del contenedor» del mismo
+const CREADOS_BARRIDO = new Map();   // contenedor limpio → {t: cuándo, id: viaje creado}
+const recienCreado = x => Date.now() - ((CREADOS_BARRIDO.get(contenedorReal(x)) || {}).t || 0) < 10 * 60e3;
+// 10-dic (el usuario: «la acción debería decir: este trae X contenedores, se crearán X viajes»; mockup aprobado «Sí, como el mockup»):
+// los contenedores de un correo IMPO en contenedor (el del correo y los de sus PDF), sin repetir. Con 2 o más, la fila dice cuántos trae,
+// cuál ya tiene viaje y cuál no, y un solo botón crea los que faltan (uno por contenedor, como desde el 22-nov)
+const contenedoresDelCorreo = c => (/LCL/.test((c.docs || {}).unidad || '') || ['Programación', 'Comodato', 'Nueva exportación'].includes(c.tipo)) ? []
+  : [...new Set([c.contenedor, ...((c.docs || {}).contenedores || [])].map(contenedorReal).filter(Boolean))];
+// el viaje que ya tiene ese contenedor: uno del mismo pedido o DO (abierto o cerrado), o uno abierto de cualquier pedido (revisión: un
+// contenedor con viaje bajo otro pedido no se vuelve a crear; uno reutilizado por la naviera en un viaje viejo cerrado de otro pedido no cuenta)
+const delMismoPedido = (v, c) => (pedidosDe(c.pedido).length && pedidosDe(v.pedido).some(p => pedidosDe(c.pedido).includes(p))) || (textoReal(c.do) && mismoDato(v.do, c.do));
+const viajeDelContenedor = (x, c) => (recienCreado(x) && CREADOS_BARRIDO.get(x).id)
+  || (viajes.find(v => !v.padre && v.operacion === 'IMPO' && situacion(v) !== 'Cancelado' && contenedorReal(v.contenedor) === x && (vigente(v) || delMismoPedido(v, c))) || {}).id || '';
+// revisión: los contenedores que «Crear los N viajes» está creando en este momento no se ofrecen otra vez (ni con la lista vuelta a leer)
+const EN_CREACION = new Set();
+function bloqueContenedores(c, i, aviso){
+  const todos = contenedoresDelCorreo(c); if (todos.length < 2) return null;
+  const vde = x => viajeDelContenedor(x, c), N = todos.length;
+  const porCrear = contenedoresQueFaltan({pedido: c.pedido, do: c.do, contenedores: todos}).filter(x => !recienCreado(x) && !EN_CREACION.has(x) && !vde(x));
+  const hechos = todos.filter(vde), creando = todos.filter(x => EN_CREACION.has(x) && !vde(x)), P = porCrear.length;
+  // un viaje del pedido sin contenedor anotado: no se adivina cuál de los números es el suyo (dominio contenedoresQueFaltan)
+  const trabado = !P && !creando.length && hechos.length < N;
+  const trae = `Este correo trae ${N} contenedores: `, falta = P === 1 ? 'falta 1 viaje' : `faltan ${P} viajes`;
+  const [color, txt] = creando.length ? ['var(--warn)', trae + `creando ${creando.length === 1 ? '1 viaje' : creando.length + ' viajes'}… · ya hay ${hechos.length} de ${N}${P ? ' · ' + falta : ''}`]
+    : trabado ? ['var(--warn)', trae + 'un viaje de este pedido no tiene contenedor anotado. Anótelo en ese viaje y aquí aparecerán los que faltan']
+    : !P ? ['var(--ok)', trae + `los ${N} viajes están creados`]
+    : P === N ? ['var(--warn)', trae + `se crearán ${N} viajes, uno por contenedor`]
+    : ['var(--warn)', trae + `ya hay ${hechos.length} de ${N} · ${falta}`];
+  const filas = todos.map(x => { const id = vde(x);
+    return `<tr><td style="padding:1px 8px 1px 0">${esc(x)}</td><td style="text-align:right;padding:1px 0">${id ? `<b style="color:var(--ok)">${esc(id)}</b>` : creando.includes(x) ? '<span class="sub">creando…</span>' : porCrear.includes(x) ? '<span class="sub">por crear</span>' : '<span class="sub">sin viaje</span>'}</td></tr>`; }).join('');
+  const html = `<div style="margin:4px 0;padding:4px 8px;border-radius:6px;font-weight:600;color:${color};background:color-mix(in srgb,${color} 14%,transparent)">${txt}</div><table style="font-size:12px;margin-bottom:2px">${filas}</table>`;
+  // mientras se crean, no hay botón: al terminar, la fila muestra lo que haya quedado por crear
+  const boton = !P || creando.length ? '' : `<button class="btn${aviso ? '' : ' primary'}" style="margin:4px 4px 0 0;padding:3px 10px" data-act="crearvarios" data-i="${i}" data-c="${porCrear.join(',')}">${P === N ? `Crear los ${N} viajes` : P === 1 ? 'Crear el viaje que falta' : `Crear los ${P} viajes que faltan`}</button>`;
+  // «Pedido no está en la base» se quita solo si un viaje del mismo pedido o DO ya existe (o se acaba de crear aquí)
+  const alguno = todos.some(x => recienCreado(x) || (v => v && delMismoPedido(v, c))(viajePorId(vde(x))));
+  return {html, boton, porCrear: creando.length ? [] : porCrear, alguno};
+}
 async function crearExpoDesdeCorreo(c){
   const usuario = $('#barridoUsuario').value.trim();
   if (!usuario) { $('#barridoUsuario').focus(); return toast('Escriba su nombre para crear la exportación'); }
@@ -8771,11 +8841,42 @@ async function crearExpoDesdeCorreo(c){
     cerrarAccionEnCurso('viaje', `viaje ${j.id} creado en el tablero`);
   } catch(e) { toast('No se pudo crear la exportación: ' + e.message); }
 }
-async function crearDesdeCorreo(c, cont){
+// 10-dic: «Crear los N viajes» (bloqueContenedores): uno por contenedor, en orden; si uno falla se detiene y la fila muestra lo que quedó.
+// Al final, el aviso «su viaje ya está creado» del primero (como al crear uno solo)
+async function crearVariosDesdeCorreo(c, lista){
+  if (!$('#barridoUsuario').value.trim()) { $('#barridoUsuario').focus(); return toast('Escriba su nombre para crear los viajes'); }
+  if (!empresaParaCrear(c)) return pedirEmpresa(c);
+  // revisión: si otra lista (vuelta a leer) ya está creando alguno de estos, no se arranca un segundo lazo
+  const L = lista.map(contenedorReal).filter(Boolean);
+  if (L.some(x => EN_CREACION.has(x))) return toast('Esos viajes ya se están creando: espere a que termine');
+  L.forEach(x => EN_CREACION.add(x)); pintarBarrido();
+  // cada contenedor sigue en EN_CREACION hasta el final del lazo (también el que se está creando: si la lista se vuelve a leer mientras
+  // el servidor responde, no se ofrece otra vez); crearDesdeCorreo no mira EN_CREACION
+  const hechos = [], yaEstaban = [], noVisibles = []; let error = '';
+  try {
+    for (const x of L) {
+      if (L.length > 1) toast(`Creando el viaje ${hechos.length + yaEstaban.length + 1} de ${L.length} (contenedor ${x})…`, 20000);
+      const r = await crearDesdeCorreo(c, x, true);
+      if (!r || !r.id) { error = (r && r.error) || 'no se creó'; break; }
+      if (r.ya) { yaEstaban.push(r.id); continue; }   // otra persona u otra ventana ya lo había creado: no cuenta como creado aquí
+      hechos.push(r.id); if (!r.visible) noVisibles.push(r.id);
+    }
+  } finally { L.forEach(x => EN_CREACION.delete(x)); }
+  pintarBarrido();
+  const motivo = (yaEstaban.length ? ` · ya tenían viaje: ${yaEstaban.join(', ')}` : '') + (error ? ` · el siguiente no se pudo crear: ${error}` : '');
+  if (!hechos.length) return toast(`No se creó ningún viaje${motivo}`, 12000);
+  if (noVisibles.length) return toast(`Viajes creados: ${hechos.join(', ')}, pero el tablero aún no muestra ${noVisibles.join(', ')}: recargue la página y avise a quien lo pidió a mano${motivo}`, 15000);
+  if (error) return toast(`Se crearon ${hechos.length} de ${L.length} viajes (${hechos.join(', ')})${motivo}. Lo que falta sigue en la lista`, 15000);
+  toast(`${hechos.length === 1 ? 'Viaje creado' : 'Viajes creados'}: ${hechos.join(', ')} · quedan arriba como NUEVO${motivo}`, 9000);
+  $('#ovBarrido').classList.remove('open'); abrirDevolucion(hechos[0], true, 'viaje');
+}
+async function crearDesdeCorreo(c, cont, varios){
   const usuario = $('#barridoUsuario').value.trim();
   if (!usuario) { $('#barridoUsuario').focus(); return toast('Escriba su nombre para crear el viaje'); }
   guardarUsuario(usuario);
-  const hermano = cont && cont !== c.contenedor ? viajeDe({pedido: c.pedido, do: c.do}, viajes) : null;   // el viaje del otro contenedor del pedido: misma bodega y misma devolución
+  // 10-dic: el contenedor se compara limpio («MRSU 500834-0» = «MRSU5008340»): el del propio correo no es «otro contenedor»
+  const otro = !!cont && contenedorReal(cont) !== contenedorReal(c.contenedor || '');
+  const hermano = otro ? viajeDe({pedido: c.pedido, do: c.do}, viajes) : null;   // el viaje del otro contenedor del pedido: misma bodega y misma devolución
   const empresa = empresaParaCrear(c);
   if (!empresa) return pedirEmpresa(c);
   const bodega = bodegaDeCorreo(c.lugar) || (hermano && hermano.bodega) || '';
@@ -8783,7 +8884,7 @@ async function crearDesdeCorreo(c, cont){
   const D = c.docs || {}, lcl = /LCL/.test(D.unidad || '');
   const puerto = /buenaventura/i.test(c.puerto) ? 'Buenaventura' : /cartagena/i.test(c.puerto) ? 'Cartagena' : (D.puerto || '');
   const contenedor = cont || c.contenedor || (!lcl && (D.contenedores || []).length === 1 ? D.contenedores[0] : '');
-  const extra = !!cont && cont !== c.contenedor;   // otro contenedor del mismo pedido: su fecha de entrega no es la del correo (trae una por contenedor)
+  const extra = otro;   // otro contenedor del mismo pedido: su fecha de entrega no es la del correo (trae una por contenedor)
   const campos = {situacion:'Abierto', estado:'Sin asignar', pedido:c.pedido, do:c.do, contenedor, puerto, bodega,
     unidad: D.unidad || '', booking: c.docTrans || D.bl || '',
     destino: /cortijo|agecolda/i.test(bodega) ? 'Yumbo' : '', fechaCargue: extra ? '' : c.fechaDescargue, ciudadDevolucion: ciudadDevolucionDe(c.devolucion) || (hermano && hermano.ciudadDevolucion) || '',
@@ -8793,11 +8894,17 @@ async function crearDesdeCorreo(c, cont){
     observacion: `Correo ${c.tipo} ${c.fecha.slice(0,10)}: ${[extra && `otro contenedor del mismo pedido: ${cont}`, lcl && 'carga suelta (LCL)', D.bultos, D.peso, c.levante && 'levante '+fd(c.levante), c.lugar, c.fechaDescargue && fd(c.fechaDescargue), c.hora, c.terminal && 'terminal '+c.terminal, c.devolucion && 'devolución '+c.devolucion,
       c.entregaEstimada && 'entrega estimada ' + c.entregaEstimada + ' (aún sin cita)'].filter(Boolean).join(' · ')}`};
   Object.keys(campos).forEach(k => { if (campos[k] === '') delete campos[k]; });
+  // revisión: en «Crear los N viajes», justo antes de crear se mira otra vez si ese contenedor ya tiene viaje (otra ventana u otra persona)
+  if (varios) { const ya = viajeDelContenedor(contenedorReal(contenedor), c); if (ya) return {id: ya, ya: true}; }
+  let creado = '';   // revisión: un fallo después de que el servidor lo creó (al pintar o releer) no debe contarlo como no creado
   try {
     const j = await api('nuevo', {operacion:'IMPO', campos, usuario: usuario + ' (desde correo)', uid: uidDeCorreo(c, contenedor)});
     if (!j.ok) throw new Error(j.error || 'error');
-    if (!extra) { c.viajeId = j.id; pintarBarrido(); }
-    toast(`Viaje ${j.id} creado: queda arriba como NUEVO hasta que alguien lo tome${extra ? ` · falta su fecha de entrega: el correo trae una fecha por contenedor` : ''}`);
+    creado = j.id;
+    if (contenedorReal(contenedor)) CREADOS_BARRIDO.set(contenedorReal(contenedor), {t: Date.now(), id: j.id});   // no se vuelve a ofrecer (ver recienCreado)
+    if (!extra) c.viajeId = j.id;
+    pintarBarrido();   // también con «otro contenedor»: su botón desaparece
+    if (!varios) toast(`Viaje ${j.id} creado: queda arriba como NUEVO hasta que alguien lo tome${extra ? ` · falta su fecha de entrega: el correo trae una fecha por contenedor` : ''}`);
     // 9-dic (revisión, semana 2): el servidor nuevo devuelve el viaje creado (también si ya estaba creado): sin releer la base
     // 9-dic (revisión del conjunto, semana 2): y el autocierre de las acciones LogxIA que antes hacía esa relectura (aplicarDatos)
     if (!aplicarRespuesta(j)) await cargar(); else if (!window.MODO_CLIENTE) setTimeout(autocerrarHechas, 0);
@@ -8807,9 +8914,14 @@ async function crearDesdeCorreo(c, cont){
     // 13-nov (primer envío real): la hoja tarda unos segundos en devolver el viaje recién creado; sin esperarlo, la vista previa no se abría.
     // 9-dic (semana 2): con el viaje en la respuesta ya está en pantalla y no se espera nada; el bucle queda para el servidor anterior
     for (let i = 0; i < 6 && !viajePorId(j.id); i++) { await new Promise(r => setTimeout(r, 1500)); await cargar(); render(); }
+    // con varios, el resumen final (crearVariosDesdeCorreo) dice lo creado, lo que el tablero aún no muestra y el error, en un solo aviso
+    if (varios) return {id: j.id, visible: !!viajePorId(j.id)};
     if (!viajePorId(j.id)) return toast(`Viaje ${j.id} creado, pero el tablero aún no lo muestra: recargue la página y avise a quien lo pidió a mano`);
     $('#ovBarrido').classList.remove('open'); abrirDevolucion(j.id, true, 'viaje');
-  } catch(e) { toast('No se pudo crear el viaje: ' + e.message); }
+  } catch(e) {
+    if (varios) return creado ? {id: creado, visible: !!viajePorId(creado)} : {error: e.message};
+    toast(creado ? `Viaje ${creado} creado, pero el tablero no pudo mostrarlo (${e.message}): recargue la página` : 'No se pudo crear el viaje: ' + e.message);
+  }
 }
 $('#btnBarrido').onclick = abrirBarrido;
 $('#barridoDias').onchange = () => abrirBarrido({dias: +$('#barridoDias').value, pedido: BARRIDO_PED, contenedor: BARRIDO_CONT});
@@ -8830,6 +8942,7 @@ $('#ovBarrido').onclick = e => {
   // otra vez; y si la creación falla, el botón vuelve a servir (antes quedaba bloqueado hasta cerrar la ventana)
   const una = fn => { b.disabled = true; return unaVez('correo|' + b.dataset.i + '|' + (b.dataset.c || '') + '|' + b.dataset.act, fn).finally(() => { b.disabled = false; }); };
   if (b.dataset.act === 'crearcont') return una(() => crearDesdeCorreo(c, b.dataset.c));
+  if (b.dataset.act === 'crearvarios') return una(() => crearVariosDesdeCorreo(c, b.dataset.c.split(',').filter(Boolean)));
   if (b.dataset.act === 'aplicar') una(() => aplicarDesdeCorreo(c));
   else if (c.tipo === 'Nueva exportación') una(() => crearExpoDesdeCorreo(c));
   else una(() => crearDesdeCorreo(c));
@@ -9909,7 +10022,7 @@ montarDevolucion();
 // Al recargar guarda la vista, el modo, los filtros y el punto de la página (sessionStorage rkt-estado) e inicio.js los devuelve:
 // se ve igual que antes. La dirección nueva (?v=<nueva>) evita la copia guardada del navegador y de GitHub Pages. La sesión
 // "Ingresar como" se conserva. En la copia local sin publicar (app/index.html) no hace nada.
-const VERSION_TABLERO = 'ceb268d99b';
+const VERSION_TABLERO = 'b5922dd00c';
 const REVISAR_VERSION_MIN = 5;
 const ocupado = () => !!document.querySelector('.ov.open, #chat.open') || !!($('#mNCambios') && $('#mNCambios').textContent);
 // lo que se ve ahora (vista, modo, filtros, punto de la página), para dejarlo igual después de recargar (inicio.js restaurarEstado)
@@ -12250,7 +12363,7 @@ function armarBandeja(){
   contenedoresSinViaje(viajes, window.DOCS_IMPO).filter(x => !yaPide(x.contenedor)).forEach(x => {
     const ref = esc(x.pedido || x.do);
     add(null, {b: 'crear', k: 'cc|' + x.contenedor, area: 'Operaciones', html: `<b>Crear viaje IMPO · contenedor ${esc(x.contenedor)} · pedido ${ref}</b><br><span class="sub">El pedido trae ${x.total} contenedores (según los PDF del correo) y este no tiene viaje todavía · el primero es ${esc(x.primero)}</span>`,
-      acc: `<button type="button" class="link" onclick="abrirBarrido({dias: 10, pedido: '${ref}', contenedor: '${esc(x.contenedor)}'})" title="Abre los correos del pedido: pulse Crear viaje del contenedor ${esc(x.contenedor)}">＋ Crear viaje</button>`},
+      acc: `<button type="button" class="link" onclick="abrirBarrido({dias: 10, pedido: '${ref}', contenedor: '${esc(x.contenedor)}'})" title="Abre los correos del pedido: el correo dice cuántos contenedores trae y cuáles faltan; pulse Crear el viaje que falta">＋ Crear viaje</button>`},
       'Viajes por crear', {asunto: 'importación', accion: 'Crear viaje IMPO'});
   });
   // 11-nov (decisión del usuario: "vigilarlos igual"): el viaje principal quedó Cerrado con el urbano de un subviaje todavía pendiente.
@@ -12511,6 +12624,8 @@ function renderBandeja(){
   const cuenta = k => R.L.filter(t => t.items.some(i => i.b === k)).length;
   const nViajes = R.L.filter(t => t.v).length;
   $('#nBandeja').textContent = paraHoyTotal || '';   // el número de la pestaña: lo de HOY de toda el área (no solo la operación a la vista)
+  // 10-dic (el usuario: «dice 33 y nunca cambia»): en el celular la pestaña de abajo (tipos.js construirTabs) copiaba el número una sola vez
+  const nTab = $('#nTabBj'); if (nTab) nTab.textContent = paraHoyTotal || '';
   const errLejos = R.vivos.filter(v => primerEvento(v) && diffDias(primerEvento(v)) > HORIZONTE_FALTA && validar(v).some(e => e.tipo !== 'Alerta')).length;
   const ver = R.L.filter(t => !bandejaFiltro || t.items.some(i => i.b === bandejaFiltro));
   const T = R.T, r = T.r, nRojas = T.rojas.reduce((a, b) => a + b, 0);
