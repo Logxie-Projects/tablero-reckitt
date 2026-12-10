@@ -20,7 +20,7 @@ header{background:var(--surface);border-bottom:1px solid var(--line);padding:12p
 header h1{font-size:17px;margin:0}
 header h1 b{color:var(--accent)}
 header .hora{color:var(--muted);font-size:12px}
-header .der{margin-left:auto;display:flex;gap:8px}
+header .der{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
 .b{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:7px 12px;font-weight:600;white-space:nowrap;text-decoration:none;display:inline-flex;align-items:center;gap:6px}
 .b:hover{background:var(--surface-2)}
 .b-pri{background:var(--accent);border-color:var(--accent);color:#fff}
@@ -120,13 +120,22 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&am
 // computador?» (app de escritorio o WhatsApp Web) y queda guardado en ese navegador (localStorage 'rkt-wa', el mismo para el tablero y
 // Despacho). La app (whatsapp://send) abre el chat al instante, sin pestaña nueva; la primera vez Chrome pregunta «¿Abrir WhatsApp?» (se
 // puede marcar «Permitir siempre»). Sin la app el enlace no hace nada: por eso, al abrirla, sale abajo unos segundos «¿No abrió? Usar
-// WhatsApp Web en este computador». Se cambia en 👤 (Ingresar como…). En el celular, el iPad y sin número sigue wa.me.
+// WhatsApp Web en este computador». Se cambia arriba en «💬 WhatsApp» (10-dic), en 👤 o en el aviso. En el celular, el iPad y sin número sigue wa.me.
 // (el iPad con iPadOS 13 o más se presenta como «Macintosh»: se reconoce porque es táctil)
 const esCelular = () => typeof navigator !== 'undefined' && (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '') || (/Macintosh/.test(navigator.userAgent || '') && navigator.maxTouchPoints > 1));
 let waPrefMem = '';   // si el navegador no deja guardar datos, la elección vale mientras la página esté abierta
 const waPref = () => { try { return localStorage.getItem('rkt-wa') || waPrefMem; } catch(e){ return waPrefMem; } };   // 'app' | 'web' | '' (preguntar)
-const guardarWaPref = m => { waPrefMem = m; try { localStorage.setItem('rkt-wa', m); } catch(e){} };
+const guardarWaPref = m => { waPrefMem = m; try { localStorage.setItem('rkt-wa', m); } catch(e){} pintarBtnWa(); };
 const waEtiqueta = m => m === 'app' ? 'App de escritorio' : m === 'web' ? 'WhatsApp Web' : 'se pregunta la primera vez';
+// 10-dic (pedido del usuario: «permitamos que se pueda cambiar la decisión de web a app y viceversa»; «Las dos» del mockup): arriba, junto a
+// 👤, el botón «💬 WhatsApp: …» abre la pregunta en cualquier momento (solo en el computador: en el celular siempre abre la app), y al abrir
+// cada chat el aviso de abajo ofrece pasar a la otra forma, en los dos sentidos
+const textoBtnWa = () => '💬 WhatsApp: ' + ({app: 'app de escritorio', web: 'Web'}[waPref()] || 'elegir') + ' ▾';
+function pintarBtnWa(){
+  if (typeof document === 'undefined') return;
+  const b = document.getElementById('btnWa'); if (b) { b.textContent = textoBtnWa(); b.classList.toggle('hidden', esCelular()); }
+  const et = document.getElementById('waEtiqueta'); if (et) et.textContent = waEtiqueta(waPref());
+}
 const waLink = (tel, texto) => { const t = String(tel || '').replace(/\D/g, '').replace(/^(3\d{9})$/, '57$1'), q = encodeURIComponent(texto || '');
   return !t || esCelular() ? `https://wa.me/${t}?text=${q}` : `${waPref() === 'web' ? 'https://web.whatsapp.com/send?' : 'whatsapp://send?'}phone=${t}&text=${q}`; };
 // el mismo chat en WhatsApp Web o en la app
@@ -144,7 +153,8 @@ function abrirWhatsApp(url, modo){
   const act = typeof navigator !== 'undefined' && navigator.userActivation;
   if (act && !act.isActive) return avisoWhatsApp(url, 'listo');
   if (!chat) return void window.open(url, '_blank', 'noopener');
-  if (m === 'web') return void window.open(waWeb(url), '_blank', 'noopener');
+  // con WhatsApp Web elegido en este computador, el aviso ofrece pasar a la app (si solo esta vez se pidió Web, no)
+  if (m === 'web') { window.open(waWeb(url), '_blank', 'noopener'); if (waPref() === 'web') avisoWhatsApp(url, 'abriendoWeb'); return; }
   location.href = waApp(url);
   avisoWhatsApp(url, 'abriendo');
 }
@@ -156,11 +166,17 @@ function avisoWhatsApp(url, tipo){
   const app = esChatWa(url) && !esCelular() && waPref() !== 'web', web = `href="${esc(waWeb(url))}" data-wa-modo="web" target="_blank" rel="noopener" style="color:#9ae6b4"`;
   d.innerHTML = (tipo === 'abriendo'
     ? `<span>Abriendo WhatsApp de escritorio…</span><a ${web} data-wa-guardar="1">¿No abrió? Usar WhatsApp Web en este computador</a>`
+    // 10-dic: y al revés, desde WhatsApp Web se puede pasar a la app (queda guardado; abre el mismo chat en la app)
+    : tipo === 'abriendoWeb'
+    ? `<span>Abriendo WhatsApp Web…</span><a href="${esc(waApp(url))}" data-wa-modo="app" data-wa-guardar="1" style="color:#9ae6b4">Usar la app de escritorio en este computador</a>`
     : `<span>El mensaje está listo</span><a href="${esc(url)}" target="_blank" rel="noopener" style="${WA_BTN}">${app ? 'Abrir WhatsApp' : esChatWa(url) ? 'Abrir WhatsApp Web' : 'Abrir WhatsApp'}</a>`
       + (app ? `<a ${web}>WhatsApp Web</a>` : ''))
     + `<button type="button" style="background:none;border:0;color:#ccc;font-size:18px;cursor:pointer" title="Cerrar">×</button>`;
   d.addEventListener('click', e => { if (e.target.closest('a,button')) setTimeout(() => d.remove(), 0); });
-  document.body.appendChild(d); setTimeout(() => d.remove(), tipo === 'abriendo' ? 9000 : 30000);
+  document.body.appendChild(d);
+  // 10-dic: con WhatsApp Web la pestaña nueva queda al frente: el aviso no se borra mientras esta pestaña no se ve; cuenta 9 s desde que vuelve
+  const quitar = ms => setTimeout(() => { if (document.hidden) document.addEventListener('visibilitychange', () => quitar(9000), {once: true}); else d.remove(); }, ms);
+  quitar(tipo === 'abriendo' || tipo === 'abriendoWeb' ? 9000 : 30000);
 }
 /** «¿Cómo abrir WhatsApp en este computador?»: guarda la respuesta y, si venía de un enlace, lo abre (el clic en la respuesta sirve de clic). */
 function preguntarWhatsApp(url){
@@ -171,7 +187,7 @@ function preguntarWhatsApp(url){
   const op = (m, titulo, sub) => `<button type="button" data-wa-elegir="${m}" style="display:block;width:100%;text-align:left;margin-top:8px;padding:10px 12px;border-radius:10px;border:2px solid ${actual === m ? '#25d366' : '#d1d5db'};background:#fff;color:#111;cursor:pointer;font-size:14px"><b>${titulo}</b><br><span style="color:#555;font-size:12px">${sub}</span></button>`;
   d.innerHTML = `<div role="dialog" aria-modal="true" style="background:#fff;color:#111;border-radius:14px;padding:18px;width:min(440px,100%);box-shadow:0 10px 40px rgba(0,0,0,.35);font-size:14px">
     <h3 style="margin:0 0 6px;font-size:17px">¿Cómo abrir WhatsApp en este computador?</h3>
-    <div style="color:#555;font-size:13px">Se guarda en este computador y no se vuelve a preguntar. Se cambia en el tablero, en 👤 (donde se elige el nombre).</div>
+    <div style="color:#555;font-size:13px">Se guarda en este computador y no se vuelve a preguntar. Se cambia cuando quiera en «💬 WhatsApp» (arriba, o en ☰ Más si la ventana es angosta) o en el aviso que sale al abrir cada chat.</div>
     ${op('app', '💻 App de WhatsApp de escritorio', 'Si está instalada en este computador: abre el chat al instante, sin pestaña nueva')}
     ${op('web', '🌐 WhatsApp Web', 'Si no está instalada: abre el chat en una pestaña nueva del navegador (tarda unos segundos)')}
     <button type="button" data-wa-elegir="" style="margin-top:12px;background:none;border:0;color:#555;cursor:pointer;font-size:13px">Cancelar</button></div>`;
@@ -179,7 +195,7 @@ function preguntarWhatsApp(url){
     if (e.target === d) return d.remove();
     const b = e.target.closest('[data-wa-elegir]'); if (!b) return;
     d.remove(); const m = b.dataset.waElegir; if (!m) return;
-    guardarWaPref(m); const et = document.getElementById('waEtiqueta'); if (et) et.textContent = waEtiqueta(m);
+    guardarWaPref(m);   // también pinta «💬 WhatsApp: …» y la línea de 👤
     if (url) abrirWhatsApp(url, m);
     else if (typeof toast === 'function') toast('En este computador WhatsApp se abrirá en: ' + waEtiqueta(m));
   });
@@ -195,6 +211,10 @@ if (typeof document !== 'undefined') document.addEventListener('click', e => {
   if (a.dataset.waGuardar && a.dataset.waModo) guardarWaPref(a.dataset.waModo);
   abrirWhatsApp(a.href, a.dataset.waModo);
 }, true);
+// si se cambia en otra pestaña (el tablero y Despacho comparten 'rkt-wa'), el botón y la línea de 👤 se ponen al día
+if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('storage', e => { if (e.key === 'rkt-wa' || e.key === null) pintarBtnWa(); });
+pintarBtnWa();
+pintarBtnWa();
 const waUrl = waLink;
 const ls = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { } } };
 const qs = new URLSearchParams(location.search);
@@ -345,6 +365,7 @@ function pintar() {
     <div class="der">
       <input type="search" placeholder="Buscar booking, placa, conductor" value="${esc(filtro)}" oninput="filtro=this.value;pintar();this.focus();this.setSelectionRange(this.value.length,this.value.length)">
       <button class="b" onclick="cargar(false, true);cargarTurnos(true)">🔄</button>
+      ${esCelular() ? '' : `<button class="b" id="btnWa" type="button" title="Cómo se abren los chats de WhatsApp en este computador: la app de escritorio o WhatsApp Web. Clic para cambiar" onclick="preguntarWhatsApp(null)">${esc(textoBtnWa())}</button>`}
       <button class="b" onclick="confirmarCargue()" title="Orden de cargue por correo (contenedor vacío, llenado en planta o retiro en puerto): placa, conductor, fecha y hora, lugar y la imagen de la orden">📧 Orden de cargue</button>
       <button class="b b-pri" onclick="formulario()">+ Nueva asignación</button>
     </div>
