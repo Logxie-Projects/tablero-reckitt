@@ -732,6 +732,28 @@ body.lv-abierta{overflow:hidden}
 .an-it .ev{grid-column:1/-1;font-size:12px;color:var(--muted);padding-left:10px;border-left:2px solid var(--border);white-space:pre-line}
 .an-tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:999px;background:var(--surface-2);color:var(--muted);margin-left:6px}
 .an-tag.mal{background:color-mix(in srgb,var(--bad) 14%,var(--surface));color:var(--bad)}.an-tag.ok{background:color-mix(in srgb,var(--ok) 14%,var(--surface));color:var(--ok)}
+/* indicador del ANS en tres barras: solicitados, a tiempo, ¿por qué cambió el plan? (11-dic, boceto del usuario) */
+.an-ind{background:var(--surface-2);border-radius:10px;padding:12px 14px;margin-bottom:10px}
+.an-ind-cab{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;margin-bottom:8px}
+.an-ind-cab b{font-weight:600;font-size:15px}
+.an-ind-pct{text-align:right;min-width:120px}.an-ind-pct b{display:block;font-size:26px;line-height:1.1}
+.an-cita{display:block;margin-top:4px;font-style:italic;color:var(--muted);text-decoration:none}.an-cita:hover{color:var(--accent);text-decoration:underline}
+.an-fila{display:grid;grid-template-columns:190px minmax(0,1fr) 100px;gap:10px;align-items:center;margin:5px 0;font-size:13px}
+.an-fila .n{text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
+.an-fila > .an-lnk{font-size:13px;color:inherit}
+.an-bar{display:flex;gap:1px;height:24px;border-radius:6px;overflow:hidden;background:var(--surface)}
+.an-bar.fina{height:14px}
+.an-sg{min-width:6px;border:0;padding:0 5px;margin:0;color:#fff;font:inherit;font-size:11.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.an-sg:hover{filter:brightness(1.15)}
+.an-r-ok{background:var(--ok)}.an-r-adelanto{background:color-mix(in srgb,var(--ok) 55%,var(--surface))}.an-r-sol{background:color-mix(in srgb,var(--muted) 80%,var(--surface))}
+.an-r-registro{background:color-mix(in srgb,var(--muted) 55%,var(--surface))}
+.an-r-vencido{background:repeating-linear-gradient(45deg,var(--bad) 0 5px,color-mix(in srgb,var(--bad) 55%,var(--surface)) 5px 10px)}
+.an-leyc{display:flex;flex-wrap:wrap;gap:4px 14px;margin:6px 0 0 200px;font-size:12px}
+.an-leyc button,.an-leyc span{display:inline-flex;align-items:center;gap:5px;background:none;border:0;padding:0;font:inherit;color:inherit;cursor:pointer}
+.an-leyc span{cursor:default}
+.an-leyc i{width:10px;height:10px;border-radius:2px;display:inline-block}
+.an-cuenta{font-size:12px;background:var(--surface);border-radius:8px;padding:7px 10px;margin-top:8px}.an-cuenta b{font-weight:600}
+@media (max-width:700px){.an-fila{grid-template-columns:1fr auto}.an-fila .an-bar,.an-fila > .an-nota{grid-column:1/-1;grid-row:2}.an-leyc{margin-left:0}.an-ind-cab{flex-direction:column}.an-ind-pct{text-align:left}}
 /* lo que dice el ANS de Reckitt (11-dic) */
 .an-c small.an-ref{margin-top:6px;padding-top:6px;border-top:1px dashed var(--border);color:var(--text)}
 .an-tag.pa{background:color-mix(in srgb,var(--warn) 16%,var(--surface));color:var(--warn)}
@@ -10435,7 +10457,7 @@ montarDevolucion();
 // Al recargar guarda la vista, el modo, los filtros y el punto de la página (sessionStorage rkt-estado) e inicio.js los devuelve:
 // se ve igual que antes. La dirección nueva (?v=<nueva>) evita la copia guardada del navegador y de GitHub Pages. La sesión
 // "Ingresar como" se conserva. En la copia local sin publicar (app/index.html) no hace nada.
-const VERSION_TABLERO = '1ff9a83d22';
+const VERSION_TABLERO = 'ea85635e07';
 const REVISAR_VERSION_MIN = 5;
 const ocupado = () => !!document.querySelector('.ov.open, #chat.open') || !!($('#mNCambios') && $('#mNCambios').textContent);
 // lo que se ve ahora (vista, modo, filtros, punto de la página), para dejarlo igual después de recargar (inicio.js restaurarEstado)
@@ -11935,37 +11957,91 @@ function ansNovedades(v, rx){ return (window.NOVEDADES || []).filter(n => n.viaj
   .map(n => `📝 ${fd(ansD10(n.fecha))} · ${n.usuario ? n.usuario + ': ' : ''}${String(n.texto || '').replace(/\s+/g, ' ').slice(0, 160)}`); }
 
 /* ---------- 1. cumplimiento del ANS (lo que responde ETP) ---------- */
+// 11-dic (boceto del usuario «Solicitados / Colocados / ¿por qué cambió el plan?», «Sí, constrúyela»): como dice la fórmula del ANS,
+// sobre lo SOLICITADO en el periodo (lo que venció sin hacerse cuenta como no cumplido), no solo sobre lo ya hecho.
 const ANS_METRICAS = [
-  {k: 'col', t: 'Colocación EXPO', s: 'llenado en planta', op: 'EXPO', hito: 'Llenado en planta'},
-  {k: 'pto', t: 'Entrega en puerto EXPO', op: 'EXPO', hito: 'Entrega en puerto'},
-  {k: 'dst', t: 'Llegada a destino IMPO', s: 'entrega en bodega', op: 'IMPO', hito: 'Entrega en bodega'},
-  {k: 'dev', t: 'Devolución de vacíos', s: 'IMPO, en el plazo', op: 'IMPO', tipo: 'dev'},
+  {k: 'col', t: 'Colocación EXPO', s: 'llenado en planta', op: 'EXPO', hito: 'Llenado en planta', q: '¿Pusimos el vehículo cuando Reckitt lo pidió?'},
+  {k: 'pto', t: 'Entrega en puerto EXPO', op: 'EXPO', hito: 'Entrega en puerto', q: '¿Entregamos en el puerto en la fecha pedida?'},
+  {k: 'dst', t: 'Llegada a destino IMPO', s: 'entrega en bodega', op: 'IMPO', hito: 'Entrega en bodega', q: '¿Llegamos a la bodega el día que Reckitt pidió?'},
+  {k: 'dev', t: 'Devolución de vacíos', s: 'IMPO', op: 'IMPO', hito: 'Devolución del vacío', tipo: 'dev', q: '¿Devolvimos el vacío a más tardar en la fecha límite?'},
   {k: 'fac', t: `Facturación ≤ ${ANS_FACT_DIAS} días`, s: 'desde que terminó el transporte', tipo: 'fac'}];
+// tramos de las barras: s = ¿por qué cambió el plan? (quién movió la fecha); f = ¿a tiempo? (qué baja el %). [nombre, corto, color]
+const ANS_SEG = {plan: ['En la fecha original', 'en el plan', 'ok'], reckitt: ['Reckitt cambió el plan', 'Reckitt', 'Reckitt'],
+  sinRegistro: ['Sin registro (antes del 30-oct)', 'sin registro', 'registro'], aclarar: ['Movida sin causa: por aclarar', 'por aclarar', 'aclarar'],
+  sinMover: ['Sin mover la fecha y no se cumplió', 'sin mover', 'vencido'], adelanto: ['Se movió y aun así se cumplió', 'se cumplió', 'adelanto']};
+const ANS_FALLA = {ok: ['A tiempo', 'a tiempo', 'ok'], etp: ['Tarde por ETP', 'ETP', 'Entrapetrol'], aclarar: ['Tarde: por aclarar', 'por aclarar', 'aclarar'],
+  vencido: ['Vencido sin hacer', 'sin hacer', 'vencido'], otro: ['Tarde, movida por Reckitt o un tercero', 'Reckitt o terceros', 'Reckitt']};
+const ansMin = s => s.charAt(0).toLowerCase() + s.slice(1);   // «Tarde por ETP» → «tarde por ETP»
+const ansSeg = k => ANS_SEG[k] || (c => c ? [c[1], c[2] === 'Entrapetrol' ? 'ETP' : 'terceros', c[2]] : [k, k, 'aclarar'])(ANS_CAUSAS.find(x => x[0] === k));
+const ansTramo = (campo, k) => campo === 'f' ? ANS_FALLA[k] || [k, k, 'aclarar'] : ansSeg(k);
+// un paso de un viaje frente a lo que pidió Reckitt; null si su fecha pedida no cae en el periodo o todavía no vence (y no se hizo).
+// Fecha pedida = la original; si Reckitt, un tercero o un cambio sin registro (antes del 30-oct) la movió, la última que pidieron, aunque
+// después ETP la haya ajustado (revisión 11-dic: si ETP la corrió para después, cuenta tarde contra esa), siguiendo las «Corrección de
+// dato» que vinieron detrás. Devolución: la fecha límite del viaje (días libres de la naviera).
+const ANS_ISO = /^\d{4}-\d{2}-\d{2}/;
+function ansPasoViaje(v, i, dev){
+  const def = (HITOS_PLAN[v.operacion] || [])[i]; if (!def) return null;
+  if (dev && esLCL(v)) return null;   // carga suelta: no hay vacío que devolver
+  const [hito, , campos] = def, k0 = campos[0], plan = ansD10((hitosPlan(v)[i] || [])[1]);
+  const R = reprogsDe(v).filter(x => campos.includes(x.campo)), C = R.filter(x => x.causa !== 'Corrección de dato');
+  const ex = C.filter(x => !['Entrapetrol', 'Sin causa'].includes(responsable(x.causa))).pop();
+  // si la fecha volvió a la original pero después del cambio de Reckitt o del tercero hubo otro, ese otro es el desvío (revisión 11-dic)
+  const d = desviosPlan(v).find(x => x.hito === hito) || (ex && C[C.length - 1] !== ex ? {hito, plan, actual: plan, causa: C[C.length - 1].causa} : null);
+  const r = d ? responsable(d.causa) : '', etp = ['Entrapetrol', 'Sin causa'].includes(r), ult = d ? C[C.length - 1] : null;
+  let pedida = plan;
+  if (dev) pedida = ansD10(v.fechaLimite);
+  else if (ex && ANS_ISO.test(ex.despues || '')) { pedida = ansD10(ex.despues);
+    R.slice(R.indexOf(ex) + 1).forEach(x => { if (x.causa === 'Corrección de dato' && ansD10(x.antes) === pedida && ANS_ISO.test(x.despues || '')) pedida = ansD10(x.despues); }); }
+  else if (d && !etp) pedida = ansD10(d.actual);
+  if (!ANS_ISO.test(pedida || '')) return null;
+  // hecho: confirmado (ansHecho), o con un paso posterior hecho (si zarpó, se llenó) o con la tirilla (revisión 11-dic)
+  const P = pasosDe(v).map(p => p[0]), f0 = fechaPaso(v, k0);
+  const tirilla = P.slice(Math.max(0, P.indexOf(k0))).concat(k0).some(k => (k === 'fechaDevolucion' && v.tirillaDevolucion) || (v.operacion === 'EXPO' && k === 'fechaEntregaPuerto' && v.tirillaEntrega)
+    || (v.operacion === 'EXPO' && k === 'fechaCargue' && v.tirillaEntrega) || (esNacional(v) && k === 'fechaCargue' && v.soporteEntrega));
+  const hecho = ansHecho(v, k0) || (hechoDesde(v, k0) || tirilla ? (f0 && f0 <= HOY ? f0 : 'sí') : '');
+  const real = ANS_ISO.test(hecho) ? ansD10(hecho) : '';
+  if (hecho && !real) return null;   // hecho sin fecha (tirilla sin fecha): no se puede decir si fue a tiempo
+  // en el periodo por la fecha pedida; lo hecho antes de ella, por el día en que se hizo (así un mes cerrado no cambia después)
+  if (!ansEnPer(real && real < pedida ? real : pedida)) return null;
+  if (!hecho && pedida >= HOY) return null;   // todavía no vence
+  const ok = !!hecho && (dev ? (demora(v) || 0) === 0 : real <= pedida);
+  const segDe = (rr, x, causa) => rr === 'Reckitt' ? 'reckitt' : rr === 'Terceros' ? (/^Externo/.test(causa) ? 'externo' : (x && motivoDe(x).k) || 'otroTerceros')
+    : rr === 'Entrapetrol' ? ((x && motivoDe(x).k) || 'etpAclarar') : rr === SIN_HISTORIAL ? 'sinRegistro' : 'aclarar';
+  const deEx = () => segDe(responsable(ex.causa), ex, ex.causa);
+  // ETP (o un cambio sin causa) movió la fecha y aun así se cumplió: no rompe el plan (como en «¿Dónde se pierden los días?»);
+  // si antes la había movido Reckitt o un tercero, el tramo es de ellos
+  const seg = !d && !ex ? (ok ? 'plan' : 'sinMover') : !d ? deEx() : etp && ok ? (ex ? deEx() : 'adelanto') : segDe(r, ult, d.causa);
+  const falla = ok ? 'ok' : !hecho ? 'vencido' : r === 'Entrapetrol' ? 'etp' : ['Reckitt', 'Terceros'].includes(r) ? 'otro' : 'aclarar';
+  const ev = C.map(ansLineaCambio);
+  if (dev && !ok) ev.push(...ansNovedades(v, /devoluc|vacio|patio|cita/));
+  const mov = d ? ` · movió: ${r === SIN_HISTORIAL ? 'sin registro (antes del 30-oct)' : r === 'Sin causa' ? 'sin causa' : r}${d.plan !== pedida && !dev ? ` (original ${fd(d.plan)})` : ''}` : '';
+  return {v, hito, ok, seg, falla, pedida, real, ev, txt: `${dev ? 'fecha límite' : 'pedido para'} ${fd(pedida)} · ${hecho ? 'hecho ' + fd(real) : 'sin hacer'}${mov}`};
+}// tramos de una barra, el primero «en el plan» / «a tiempo» y los demás de mayor a menor (Pareto)
+function ansTramos(items, campo){
+  const c = {}; items.forEach(x => { const k = campo === 'f' ? x.falla : x.seg; c[k] = (c[k] || 0) + 1; });
+  const pri = campo === 'f' ? 'ok' : 'plan';
+  const orden = k => k === pri ? 0 : k === 'adelanto' ? 1 : 2;   // lo que no rompe el plan, primero
+  return Object.entries(c).map(([k, n]) => ({k, n, t: ansTramo(campo, k)})).sort((a, b) => orden(a.k) - orden(b.k) || b.n - a.n);
+}
 function ansCumplimiento(lista){
   return ANS_METRICAS.filter(m => !m.op || !ANS.op || m.op === ANS.op).map(m => {
-    const items = [];
-    lista.filter(v => ansVale(v) && (!m.op || v.operacion === m.op)).forEach(v => {
-      if (m.tipo === 'dev') {
-        if (!v.fechaLimite || !ansEnPer(ansHecho(v, 'fechaDevolucion'))) return;   // devuelto de verdad (confirmado o con tirilla)
-        const d = demora(v) || 0;
-        items.push({v, ok: d === 0, txt: `límite ${fd(v.fechaLimite)} · devuelto ${fd(v.fechaDevolucion)}${d ? ` · ${ansPl(d, 'día')} tarde` : ''}`, ev: d ? ansNovedades(v, /devoluc|vacio|patio|cita/) : []});
-        return;
-      }
-      if (m.tipo === 'fac') {
-        const f = leadFactura(v); if (!f || !f.hecho || !ansEnPer(v.fechaFactura)) return;
-        items.push({v, ok: f.dias <= ANS_FACT_DIAS, txt: `terminó ${fd(fechaFinTransporte(v))} · factura ${fd(v.fechaFactura)} · ${ansPl(f.dias, 'día')}`, ev: []});
-        return;
-      }
-      const t = hitosATiempo(v).find(x => x.hito === m.hito); if (!t || !ansEnPer(t.real)) return;
-      const d = desviosPlan(v).find(x => x.hito === m.hito), quien = d ? (responsable(d.causa) || 'Corrección') : '';
-      const campos = (HITOS_PLAN[v.operacion].find(h => h[0] === m.hito) || [, , []])[2];
-      const ev = reprogsDe(v).filter(r => campos.includes(r.campo) && r.causa !== 'Corrección de dato').map(ansLineaCambio);
-      items.push({v, ok: t.ok, quien, aclarar: !t.ok && quien === 'Sin causa',
-        txt: `fecha original ${fd(t.plan)} · hecho ${fd(t.real)}${quien ? ` · movió: ${quien === 'Sin historial' ? 'sin registro (antes del 30-oct)' : quien}` : ' · en la fecha original'}`, ev});
+    let items = [];
+    if (m.tipo === 'fac') lista.filter(ansVale).forEach(v => {
+      const f = leadFactura(v); if (!f || !f.hecho || !ansEnPer(v.fechaFactura)) return;
+      items.push({v, ok: f.dias <= ANS_FACT_DIAS, txt: `terminó ${fd(fechaFinTransporte(v))} · factura ${fd(v.fechaFactura)} · ${ansPl(f.dias, 'día')}`, ev: []});
     });
-    const mov = {}; items.forEach(x => { if (x.quien) mov[x.quien] = (mov[x.quien] || 0) + 1; });
-    return {...m, items, n: items.length, ok: items.filter(x => x.ok).length, aclarar: items.filter(x => x.aclarar).length, mov};
+    else { const i = HITOS_PLAN[m.op].findIndex(h => h[0] === m.hito);
+      items = lista.filter(v => ansVale(v) && v.operacion === m.op).map(v => ansPasoViaje(v, i, m.tipo === 'dev')).filter(Boolean); }
+    return {...m, items, n: items.length, ok: items.filter(x => x.ok).length};
   });
+}
+// «Por etapa: dónde se rompe el plan»: la misma medida en cada paso del viaje (sin la entrega de documentos IMPO, que es de Reckitt)
+function ansEtapas(lista){
+  return (ANS.op ? [ANS.op] : ['EXPO', 'IMPO', 'NACIONAL']).map(op => ({op, filas: (HITOS_PLAN[op] || []).map(([hito], i) => {
+    if (hito === 'Entrega documentos') return null;
+    const items = lista.filter(v => ansVale(v) && v.operacion === op).map(v => ansPasoViaje(v, i, hito === 'Devolución del vacío')).filter(Boolean);
+    return {op, i, hito, items, n: items.length, ok: items.filter(x => x.ok).length};
+  }).filter(Boolean)})).filter(g => g.filas.some(f => f.n));
 }
 
 /* ---------- 2. ¿dónde se pierden los días? ---------- */
@@ -12076,15 +12152,15 @@ function ansTiempos(lista){
  * e: mide | distinto (se mide de otra forma; la nota dice cómo) | parcial (se mide una parte) | no (aún no se mide). */
 const ANS_CORREO = {asunto: 'ANS Transporte ETP', de: 'Reckitt · Comercio Exterior', fecha: '2026-11-27', adjunto: '1.1C ANS Entrapetrol 2026.docx'};
 const ANS_CLAUSULAS = [
-  {k: 'colocacion', sec: 'Indicadores', e: 'distinto', nota: 'Se cuentan los pasos ya hechos, en el periodo en que se hicieron (no los vehículos solicitados del mes: lo vencido sin hacer todavía no cuenta). Si Reckitt o un tercero movió la fecha, o no hay registro (antes del 30-oct), se mide contra la fecha nueva.', mide: ['c:col'], corto: 'On time colocación del vehículo para exportación · 98 %',
+  {k: 'colocacion', sec: 'Indicadores', e: 'distinto', nota: 'Solicitados = los pasos cuya fecha pedida cae en el periodo y ya venció o ya se hizo (lo vencido sin hacer cuenta como no cumplido). Lo distinto: si un tercero (patio, puerto o naviera) movió la fecha, se mide contra la nueva, aunque el ANS pone las citas a cargo del transporte (por decidir).', mide: ['c:col'], corto: 'On time colocación del vehículo para exportación · 98 %',
     txt: 'On time Colocación del Vehículo para Exportación: Vehículos Colocados a tiempo según la solicitud de Reckitt / Numero de vehículos del mes solicitados. [Mensual · target 98 %]'},
   {k: 'posicion', sec: 'Funciones de ETP', e: 'mide', mide: ['c:col'], txt: 'Posicionamiento de los contenedores en las fechas requeridas en los horarios establecidos en RECKITT.',
     nota: 'La fecha requerida es la que pide Reckitt: si Reckitt o un tercero la mueve, o no hay registro (antes del 30-oct), se mide contra la nueva.'},
-  {k: 'puerto', sec: 'Indicadores', e: 'distinto', nota: 'Se cuentan los pasos ya hechos, en el periodo en que se hicieron (no los vehículos solicitados del mes: lo vencido sin hacer todavía no cuenta). Si Reckitt o un tercero movió la fecha, o no hay registro (antes del 30-oct), se mide contra la fecha nueva.', mide: ['c:pto'], corto: 'On time entregas a puertos exportación · 98 %',
+  {k: 'puerto', sec: 'Indicadores', e: 'distinto', nota: 'Solicitados = los pasos cuya fecha pedida cae en el periodo y ya venció o ya se hizo (lo vencido sin hacer cuenta como no cumplido). Lo distinto: si un tercero (patio, puerto o naviera) movió la fecha, se mide contra la nueva, aunque el ANS pone las citas a cargo del transporte (por decidir).', mide: ['c:pto'], corto: 'On time entregas a puertos exportación · 98 %',
     txt: 'On time Entregas a Puertos Exportacion: Vehículos entregados a Puertos dentro de los tiempos cumpliendo con las citas de descargue de las exportaciones. [Mensual · target 98 %]'},
-  {k: 'destino', sec: 'Indicadores', e: 'distinto', nota: 'Se cuentan los pasos ya hechos, en el periodo en que se hicieron (no los vehículos solicitados del mes: lo vencido sin hacer todavía no cuenta). Si Reckitt o un tercero movió la fecha, o no hay registro (antes del 30-oct), se mide contra la fecha nueva.', mide: ['c:dst'], corto: 'On time llegada a destino final de importación · 98 %',
+  {k: 'destino', sec: 'Indicadores', e: 'distinto', nota: 'Solicitados = los pasos cuya fecha pedida cae en el periodo y ya venció o ya se hizo (lo vencido sin hacer cuenta como no cumplido). Lo distinto: si un tercero (patio, puerto o naviera) movió la fecha, se mide contra la nueva, aunque el ANS pone las citas a cargo del transporte (por decidir).', mide: ['c:dst'], corto: 'On time llegada a destino final de importación · 98 %',
     txt: 'On time llegada a Destino Final de Importacion: Vehículos Colocados a tiempo según la solicitud de Reckitt / Numero de vehículos del mes solicitados. [Mensual · target 98 %]'},
-  {k: 'retiroPuerto', sec: 'Funciones de ETP', e: 'mide', mide: ['c:dst'],
+  {k: 'retiroPuerto', sec: 'Funciones de ETP', e: 'mide', mide: ['c:dst', 'e:retiroPuerto'],
     txt: 'Consecución de citas y retiros de los contenedores en los puertos de Buenaventura, Cartagena … cumpliendo con las fechas requeridas de entrega en nuestras bodegas.'},
   {k: 'devolucion', sec: 'Indicadores', e: 'mide', mide: ['c:dev'], corto: 'On time devolución de contenedores vacíos · 98 %',
     txt: 'On time Colocación devolución de contenedores vacíos: Control de devolución de contenedores vacíos a los puertos. [Mensual · target 98 %]'},
@@ -12111,9 +12187,12 @@ const ANS_CLAUSULAS = [
   {k: 'docsVehiculo', sec: 'Vehículo', e: 'parcial', mide: ['p:docsVehiculo'],
     txt: 'El conductor deberá registrarse en portería y cumplir con los requisitos establecidos en el formato F.07.34 … SOAT vigente, certificado de revisión técnico-mecánica, licencia de conducción vigente, licencia de tránsito, planilla de seguridad social.',
     nota: 'Se miden los días perdidos por documentos del vehículo. Que el vehículo pasó la lista F.07.34 todavía no se registra.'},
-  {k: 'citas', sec: 'Condiciones generales', e: 'distinto', mide: ['p:sinCitas'],
+  {k: 'citas', sec: 'Condiciones generales', e: 'distinto', mide: ['p:sinCitas', 'e:retiroVacio'],
     txt: 'Las citas de retiro de contenedores deben ser tramitadas por el transporte con el tiempo necesario para no ver afectadas las confirmaciones de los cargues de exportación en CEDI o Planta o que representen sobrecostos.',
     nota: 'Se mide distinto. Ojo: el ANS pone las citas en el transporte; en esta pantalla «sin citas» cuenta como Terceros (puerto o patio): esos días no son de ETP y el paso se mide contra la fecha nueva.'},
+  {k: 'retiroVacio', sec: 'Funciones de ETP', e: 'mide', mide: ['e:retiroVacio'],
+    txt: 'Consecución de Citas y retiro de los contenedores vacíos de los patios según asignación de la naviera y la información compartida por comex en las ciudades requeridas.',
+    nota: 'El ANS no pone meta en porcentaje para este paso; la pantalla lo mide como los demás (Por etapa).'},
   {k: 'patios', sec: 'Condiciones generales', e: 'distinto', mide: ['p:patioNoEntrega', 'p:otroTerceros'], txt: 'Debe mantener constante interlocución con los patios en las ciudades donde tenemos programación …',
     nota: 'Se mide distinto: cuando el patio no entrega, esos días cuentan como Terceros (no de ETP) y el paso se mide contra la fecha nueva.'},
   {k: 'capacidad', sec: 'Horarios y capacidades', e: 'mide', mide: ['p:noRecibe', 'p:esperaDescargue', 'p:patioAlterno'],
@@ -12134,10 +12213,17 @@ const ANS_SUPUESTOS = [
   {k: 'camino', mide: ['p:esperaDescargue'], txt: 'Días normales de camino del puerto a la bodega, para estimar la espera para descargar: Buenaventura → Cali / Yumbo 1, Buenaventura → otro destino 2, Cartagena 3.'}];
 const ANS_SIN_CLAUSULA = {'p:externo': 'El ANS no habla de paros, vías o clima.', 'p:etpAclarar': 'Hay que aclarar qué pasó para saber qué parte del ANS aplica.',
   'p:aclarar': 'Hay que aclarar la causa para saber qué parte del ANS aplica.',
+  'e:nacional': 'El ANS es de importaciones y exportaciones: no habla de los viajes nacionales.',
   't:parada': 'El ANS no pone tiempo para esta etapa (recoger, llenar, entregar o descargar): solo pide el tránsito promedio por ruta.'};
 const ANS_ESTADO = {mide: ['Se mide', 'ok'], distinto: ['Se mide distinto', 'mal'], parcial: ['En parte', 'pa'], no: ['Aún no se mide', '']};
 // la clave del número en el detalle → la clave con que lo nombran las cláusulas (una etapa: su factura, sus documentos o el tránsito)
-const ansClaveRef = clave => { const [t, , b] = clave.split(':'); if (t !== 't') return clave;
+// cada paso del viaje («Por etapa») → la clave con que lo nombran las cláusulas
+const ANS_REF_ETAPA = {'Retiro del vacío': 'e:retiroVacio', 'Llenado en planta': 'c:col', 'Entrega en puerto': 'c:pto', 'Retiro en puerto': 'e:retiroPuerto',
+  'Entrega en bodega': 'c:dst', 'Devolución del vacío': 'c:dev', Recogida: 'e:nacional', Entrega: 'e:nacional'};
+const ansClaveRef = clave => { const [t, a, b] = clave.split(':');
+  if (t === 'c') return 'c:' + a;   // un tramo de un indicador: la cláusula del indicador
+  if (t === 'e') { const h = (HITOS_PLAN[a] || [])[+b]; return h ? ANS_REF_ETAPA[h[0]] || '' : ''; }
+  if (t !== 't') return clave;
   return b === 'fac' ? 'c:fac' : b === 'doc' ? 't:doc' : b === 'dev' ? 'c:dev' : ['via', 'pp'].includes(b) ? 'b:tiempos' : 't:parada'; };
 const ansClausulasDe = ref => ANS_CLAUSULAS.filter(c => c.mide.includes(ref));
 const ansSupuestosDe = ref => ANS_SUPUESTOS.filter(s => s.mide.includes(ref));
@@ -12156,6 +12242,8 @@ function ansNumeroDe(D, ref){
   if (t === 'c') { const m = D.C.find(x => x.k === a); return m ? {det: ref, l: `${m.t}: ${m.n ? ansPct(m.ok, m.n) + ' %' : 'sin pasos'}`} : null; }
   if (t === 'p') { const c = D.P.find(x => x.k === a), n = ANS_CAUSAS.find(x => x[0] === a); return {det: c ? ref : '', l: `${n ? n[1] : a}: ${c ? c.dias + ' d' : '0 d'}`}; }
   if (t === 'b') return {ir: 'anTiempos', l: 'Tiempos por etapa'};
+  if (t === 'e') { const f = (D.E || []).flatMap(g => g.filas).find(x => ANS_REF_ETAPA[x.hito] === ref);
+    return f ? {det: f.n ? `e:${f.op}:${f.i}` : '', l: `Por etapa · ${f.hito}: ${f.n ? ansPct(f.ok, f.n) + ' %' : 'sin pasos'}`} : null; }
   return null;
 }
 // el correo con el ANS y sus cláusulas: cada una con el número que la mide (foco = la cláusula desde la que se llegó)
@@ -12225,32 +12313,59 @@ function abrirANS(){ if (window.MODO_CLIENTE) return; ANS.det = null; ANS.volver
 function refrescarANS(){ if ($('#v-ans') && !$('#v-ans').classList.contains('hidden')) pintarANS(); }
 
 const ansColor = (p, meta) => p == null ? 'an-gris' : p >= (meta || ANS_META) ? 'an-ok' : p >= 90 ? 'an-med' : 'an-mal';
-function ansDatos(){ return {C: ansCumplimiento(viajes), P: ansDiasPerdidos(viajes), T: ansTiempos(viajes)}; }
+function ansDatos(){ return {C: ansCumplimiento(viajes), E: ansEtapas(viajes), P: ansDiasPerdidos(viajes), T: ansTiempos(viajes)}; }
 function pintarANS(){
   if (!$('#anCuerpo')) return;
   $('#anOp').querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.anOp === ANS.op));
   $('#anPer').querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.anPer === ANS.per));
   const [a, b] = ansRango(), D = ansDatos();
-  $('#anSub').textContent = `${fd(a)} → ${fd(b)} · meta ${ANS_META} % · solo pasos ya hechos · actualizado ${new Date().toLocaleTimeString('es-CO', {hour: '2-digit', minute: '2-digit', hour12: false})}`;
+  $('#anSub').textContent = `${fd(a)} → ${fd(b)} · meta ${ANS_META} % · sobre lo solicitado que ya venció · actualizado ${new Date().toLocaleTimeString('es-CO', {hour: '2-digit', minute: '2-digit', hour12: false})}`;
   $('#anVolver').textContent = ANS.volver ? '← Volver al ANS' : ANS.det ? '← Volver a la pantalla ANS' : '← Volver al tablero';
-  $('#anCuerpo').innerHTML = ANS.det ? htmlDetalleANS(D, ANS.det) : htmlBloque1ANS(D.C) + htmlBloque2ANS(D.P) + htmlBloque3ANS(D.T);
+  $('#anCuerpo').innerHTML = ANS.det ? htmlDetalleANS(D, ANS.det) : htmlBloque1ANS(D.C) + htmlEtapasANS(D.E) + htmlBloque2ANS(D.P) + htmlBloque3ANS(D.T);
   const foco = ANS.irFoco && /^a:./.test(ANS.det || '') && document.getElementById('an-cl-' + ANS.det.slice(2));   // la cláusula desde la que se llegó, solo al llegar
   ANS.irFoco = false;
   if (foco && foco.scrollIntoView) foco.scrollIntoView({block: 'center'});
 }
 // la parte del ANS que mide una tarjeta, en una línea (11-dic)
 const ansCortoDe = ref => { const c = ansClausulasDe(ref).find(x => x.corto); return c ? `<small class="an-ref">📄 ANS · ${esc(c.sec)}: ${esc(c.corto)}</small>` : ''; };
+// una barra de tramos (11-dic, boceto del usuario): cada tramo abre sus viajes (clave + ':s-<tramo>' o ':f-<tramo>'). fina = sin texto
+function htmlBarraANS(items, campo, clave, fina){
+  const T = ansTramos(items, campo), tot = items.length || 1;
+  return `<div class="an-bar${fina ? ' fina' : ''}">${T.map(s => `<button type="button" class="an-sg an-r-${s.t[2]}" style="flex:${s.n} 1 0" data-an-det="${esc(clave)}:${campo}-${esc(s.k)}" title="${esc(s.t[0])}: ${s.n} · clic: sus viajes">${!fina && s.n / tot >= 0.12 ? `${s.n} ${esc(s.t[1])}` : !fina && s.n / tot >= 0.05 ? s.n : ''}</button>`).join('')}</div>`;
+}
+const htmlLeyendaANS = (items, campo, clave) => `<div class="an-leyc">${ansTramos(items, campo).map(s => `<button type="button" data-an-det="${esc(clave)}:${campo}-${esc(s.k)}"><i class="an-r-${s.t[2]}"></i>${esc(s.t[0])} ${s.n}</button>`).join('')}</div>`;
 function htmlBloque1ANS(C){
-  const quien = m => [['Reckitt', 'cliente'], ['Terceros', 'terceros'], ['Entrapetrol', 'ETP'], ['Sin causa', 'sin causa'], ['Sin historial', 'sin registro'], ['Corrección', 'corrección']]
-    .filter(([k]) => m[k]).map(([k, l]) => `${l} ${m[k]}`).join(' · ');
+  const ind = C.filter(m => m.tipo !== 'fac'), fac = C.find(m => m.tipo === 'fac');
   return `<div class="an-blq"><h3>Cumplimiento del ANS: lo que responde ETP</h3>
-    <p class="an-nota">Solo pasos ya hechos; lo programado a futuro no cuenta. Si el cliente o un tercero movió la fecha, se mide contra la fecha nueva. Debajo, quién movió las fechas (no es falla). Clic en una cifra: sus viajes.</p>
-    <div class="an-cifras">${C.map(m => { const p = ansPct(m.ok, m.n);   // el color con la proporción sin redondear (97,5 % no es 98 %)
-      return `<button type="button" class="an-c" data-an-det="c:${m.k}"><span class="l">${esc(m.t)}${m.s ? ` · ${esc(m.s)}` : ''}</span><b class="${ansColor(m.n ? m.ok / m.n * 100 : null)}">${p == null ? '—' : p + ' %'}</b>
-        <small>${m.n ? `${m.ok} de ${m.n}` : 'sin pasos hechos en el periodo'}${m.aclarar ? ` · ${m.aclarar} por aclarar` : ''}</small>${quien(m.mov) ? `<small>movió: ${esc(quien(m.mov))}</small>` : ''}${ansCortoDe('c:' + m.k)}</button>`; }).join('')}
+    <p class="an-nota">Sobre lo solicitado: los pasos cuya fecha pedida cae en el periodo y ya venció o ya se hizo (lo de hoy en adelante todavía no cuenta; lo hecho antes de la fecha pedida, en el periodo en que se hizo). La fecha pedida es la original o, si Reckitt o un tercero la movió, la nueva. Clic en cualquier tramo: sus viajes.</p>
+    ${ind.map(m => { const p = ansPct(m.ok, m.n), r = m.n ? m.ok / m.n * 100 : null, cl = ansClausulasDe('c:' + m.k).find(c => c.corto), clave = 'c:' + m.k;
+      const pf = m.items.filter(x => !x.ok).length;
+      return `<div class="an-ind"><div class="an-ind-cab"><div><b>${esc(m.t)}</b>${m.s ? ` <span class="an-nota">· ${esc(m.s)}</span>` : ''}<div class="an-nota" style="margin:2px 0 0">${esc(m.q)}</div>
+          ${cl ? `<button type="button" class="an-lnk an-cita" data-an-det="a:${cl.k}">📄 ANS · ${esc(cl.sec)}: «${esc(cl.txt.replace(/\s*\[[^\]]*\]\s*$/, ''))}»</button>` : ''}</div>
+        <div class="an-ind-pct"><b class="${ansColor(r)}">${p == null ? '—' : p + ' %'}</b><span class="an-tag ${r == null ? '' : r >= ANS_META ? 'ok' : 'mal'}">meta ${ANS_META} %${r == null ? '' : r >= ANS_META ? ' · cumple' : ' · no cumple'}</span></div></div>
+      ${m.n ? `<div class="an-fila"><span>1 · Solicitados</span><div class="an-bar"><button type="button" class="an-sg an-r-sol" style="flex:1" data-an-det="${clave}" title="Todos los solicitados · clic: sus viajes">${m.tipo === 'dev' ? ansPl(m.n, 'vacío') + ' con fecha límite en el periodo' : ansPl(m.n, 'paso') + ' pedido' + (m.n === 1 ? '' : 's') + ' en el periodo'}</button></div><span class="n">${m.n}</span></div>
+      <div class="an-fila"><span>2 · ${m.tipo === 'dev' ? 'Devueltos a tiempo' : 'A tiempo'}</span>${htmlBarraANS(m.items, 'f', clave)}<span class="n">${m.ok} de ${m.n}</span></div>
+      <div class="an-fila"><span>3 · ¿Por qué cambió el plan?</span>${htmlBarraANS(m.items, 's', clave)}<span class="n">${m.n}</span></div>
+      ${htmlLeyendaANS(m.items, 's', clave)}
+      <div class="an-cuenta"><b>Cómo sale el ${p} %:</b> ${m.ok} a tiempo ÷ ${m.n} solicitado${m.n === 1 ? '' : 's'}.${pf ? ` Lo bajan ${ansPl(pf, m.tipo === 'dev' ? 'vacío' : 'paso')}: ${ansTramos(m.items.filter(x => !x.ok), 'f').map(s => `${s.n} ${s.k === 'vencido' && s.n !== 1 ? 'vencidos sin hacer' : ansMin(s.t[0])}`).join(', ')}.` : ''}${m.tipo === 'dev' ? ' La barra 3 solo dice quién movió la fecha de devolución: todo se mide contra la fecha límite (días libres de la naviera).' : ' Que Reckitt o un tercero cambie el plan (morado, ámbar) no es falla: el paso se mide contra la fecha nueva y baja el % solo si se hizo después de ella o si venció sin hacerse. Rojo liso: ETP corrió la fecha; rayado: venció sin hacerse (en la barra 3, sin que nadie moviera la fecha); verde claro: se movió y aun así se cumplió.'}</div>`
+      : `<div class="kl-vacio">Sin pasos solicitados que ya hayan vencido en el periodo.</div>`}</div>`; }).join('')}
+    <div class="an-cifras">${fac ? (() => { const p = ansPct(fac.ok, fac.n);
+      return `<button type="button" class="an-c" data-an-det="c:fac"><span class="l">${esc(fac.t)} · ${esc(fac.s)}</span><b class="${ansColor(fac.n ? fac.ok / fac.n * 100 : null)}">${p == null ? '—' : p + ' %'}</b>
+        <small>${fac.n ? `${fac.ok} de ${fac.n} facturados en el periodo` : 'sin facturas en el periodo'}</small>${ansCortoDe('c:fac')}</button>`; })() : ''}
       <button type="button" class="an-c" data-an-det="a:rechazos"><span class="l">Rechazos documentales · vehículo confirmado la víspera</span><b class="an-gris" style="font-size:15px">No se registran aún</b><small class="an-ref">📄 ANS · Indicadores: rechazos e inconsistencias documentales · 98 %</small></button></div></div>`;
 }
-function htmlBloque2ANS(P){
+// «Por etapa: dónde se rompe el plan»: la barra 3 en pequeño para cada paso del viaje
+function htmlEtapasANS(E){
+  if (!E.length) return '';
+  return `<div class="an-blq"><h3>Por etapa: dónde se rompe el plan</h3>
+    <p class="an-nota">La misma medida en cada paso del viaje: a tiempo contra la fecha pedida, y quién movió el plan (mismos colores). Clic en un paso o en un tramo: sus viajes.</p>
+    ${E.map(g => `<div class="an-ruta">${esc(g.op === 'NACIONAL' ? 'Nacional' : g.op)}</div>
+      ${g.filas.map(f => { const clave = `e:${g.op}:${f.i}`, p = ansPct(f.ok, f.n);
+        return `<div class="an-fila"><button type="button" class="an-lnk" data-an-det="${clave}">${esc(f.hito)}</button>${f.n ? htmlBarraANS(f.items, 's', clave, true) : '<span class="an-nota" style="margin:0">sin pasos solicitados en el periodo</span>'}
+          <span class="n ${ansColor(f.n ? f.ok / f.n * 100 : null)}">${p == null ? '—' : p + ' %'} <small class="an-nota">${f.n ? `${f.ok}/${f.n}` : ''}</small></span></div>`; }).join('')}`).join('')}
+    <div class="an-leyc" style="margin-left:0">${[['ok', 'En la fecha original'], ['adelanto', 'Se movió y aun así se cumplió'], ['Reckitt', 'Reckitt cambió el plan'], ['Terceros', 'Patio, puerto o naviera'], ['Entrapetrol', 'ETP corrió la fecha'], ['vencido', 'Sin mover la fecha y no se cumplió'], ['registro', 'Sin registro'], ['aclarar', 'Movida sin causa: por aclarar']]
+      .map(([c, l]) => `<span><i class="an-r-${c}"></i>${l}</span>`).join('')}</div></div>`;
+}function htmlBloque2ANS(P){
   if (!P.length) return `<div class="an-blq"><h3>¿Dónde se pierden los días?</h3><div class="kl-vacio">Sin días perdidos en el periodo.</div></div>`;
   const max = Math.max(1, ...P.map(c => c.dias)), tot = P.reduce((s, c) => s + c.dias, 0), porR = {};
   P.forEach(c => { porR[c.r] = (porR[c.r] || 0) + c.dias; });
@@ -12275,12 +12390,18 @@ function htmlBloque3ANS(T){
 function htmlDetalleANS(D, clave){
   const [tipo, a, b] = clave.split(':');
   let titulo = '', como = '', items = [];
-  if (tipo === 'c') { const m = D.C.find(x => x.k === a); if (!m) return ansDetVacio();
-    titulo = `${m.t}: ${m.n ? ansPct(m.ok, m.n) + ' %' : '—'} (${m.ok} de ${m.n})`;
-    como = m.tipo === 'dev' ? 'Importaciones con el vacío devuelto en el periodo (devolución confirmada o con tirilla): a tiempo si se devolvió a más tardar en la fecha límite del viaje (los días libres de la naviera).'
-      : m.tipo === 'fac' ? `Viajes facturados en el periodo: a tiempo si la factura salió en ${ANS_FACT_DIAS} días o menos desde que terminó el transporte (días calendario).`
-      : 'Pasos hechos en el periodo. A tiempo = hecho en la fecha original, o en la nueva si la movió el cliente o un tercero. Lo movido por ETP o sin causa se mide contra la original.';
-    items = m.items.slice().sort((x, y) => x.ok - y.ok).map(x => ({...x, tag: x.ok ? ['a tiempo', 'ok'] : [x.aclarar ? 'tarde · por aclarar' : 'tarde', 'mal']})); }
+  if (tipo === 'c' || tipo === 'e') {
+    const m = tipo === 'c' ? D.C.find(x => x.k === a) : (() => { const g = (D.E || []).find(x => x.op === a), f = g && g.filas.find(x => String(x.i) === b);
+      return f && {t: `${a === 'NACIONAL' ? 'Nacional' : a} · ${f.hito}`, items: f.items, n: f.n, ok: f.ok, tipo: f.hito === 'Devolución del vacío' ? 'dev' : ''}; })();
+    if (!m) return ansDetVacio();
+    const tr = (tipo === 'c' ? b : clave.split(':')[3]) || '', [campo, k] = [tr.slice(0, 1), tr.slice(2)];
+    const L = tr ? m.items.filter(x => (campo === 'f' ? x.falla : x.seg) === k) : m.items;
+    if (tr && !L.length) return ansDetVacio();
+    titulo = `${m.t}: ${m.n ? ansPct(m.ok, m.n) + ' %' : '—'} (${m.ok} de ${m.n})${tr ? ` · ${ansTramo(campo, k)[0]}: ${L.length}` : ''}`;
+    como = m.tipo === 'fac' ? `Viajes facturados en el periodo: a tiempo si la factura salió en ${ANS_FACT_DIAS} días o menos desde que terminó el transporte (días calendario).`
+      : m.tipo === 'dev' ? 'Importaciones cuya fecha límite de devolución cae en el periodo y ya venció, o devueltas en el periodo antes de su fecha límite: a tiempo si se devolvió a más tardar en esa fecha (los días libres de la naviera; no los 1 a 3 días del ANS).'
+      : 'Solicitados = pasos cuya fecha pedida cae en el periodo y ya venció o ya se hizo. Lo hecho antes de la fecha pedida cuenta en el periodo en que se hizo. Fecha pedida = la original; si Reckitt, un tercero o un cambio sin registro (antes del 30-oct) la movió, la última que pidieron, aunque después ETP la haya ajustado. A tiempo = hecho a más tardar en esa fecha. Lo que solo movió ETP o se movió sin causa se mide contra la original.';
+    items = L.slice().sort((x, y) => x.ok - y.ok).map(x => ({...x, tag: x.ok ? ['a tiempo', 'ok'] : x.falla ? [ansMin(ANS_FALLA[x.falla][0]), 'mal'] : ['tarde', 'mal']})); }
   else if (tipo === 'p') { const c = D.P.find(x => x.k === a); if (!c) return ansDetVacio();
     titulo = `${c.t}: ${ansPl(c.viajes, 'viaje')} · ${c.dias} días`;
     como = {bodegajes: `Importaciones: días desde que los documentos están listos hasta el retiro en puerto, por encima de ${ANS_DOC_RETIRO}, menos lo que ya explica un cambio de la fecha de retiro de otra causa (ese va en su causa). Antes de que haya fecha de retiro esta espera no queda en ningún cambio de fecha; la evidencia son los correos y novedades de bodegajes, revalidación o ARIM.`,
