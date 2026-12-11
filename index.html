@@ -701,6 +701,38 @@ body.lv-abierta{overflow:hidden}
 .ca-causas,.ca-medios{display:flex;flex-wrap:wrap;gap:6px}
 .ca-c,.ca-m{font:inherit;font-size:12.5px;padding:5px 11px;border-radius:999px;border:1px solid var(--border);background:var(--surface);color:inherit;cursor:pointer}
 .ca-c.on,.ca-m.on{background:var(--text);color:var(--surface);border-color:var(--text)}
+/* 10-dic: el motivo exacto debajo de la causa (📏 ANS Reckitt) */
+.ca-mot{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding-left:10px;border-left:2px solid var(--border)}
+.ca-mots{display:flex;flex-wrap:wrap;gap:6px}
+.ca-mo{font:inherit;font-size:12px;padding:4px 10px;border-radius:999px;border:1px dashed var(--border);background:var(--surface);color:inherit;cursor:pointer}
+.ca-mo.on{background:var(--accent-soft);border:1px solid var(--accent);color:var(--text)}
+/* 📏 ANS Reckitt (ans.js, 10-dic): cumplimiento, días perdidos por causa y tiempos por etapa, con el detalle de cada número */
+.an-blq{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px 16px;margin-bottom:14px}
+.an-blq h3{margin:0 0 4px;font-size:16px}
+.an-nota{font-size:12px;color:var(--muted);margin:2px 0 10px}
+.an-cifras{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
+.an-c{background:var(--surface-2);border:1px solid transparent;border-radius:10px;padding:10px 12px;text-align:left;font:inherit;color:inherit;cursor:pointer}
+.an-c:hover,.an-st:hover,.an-b:hover{border-color:var(--accent)}
+.an-c .l{display:block;font-size:12px;color:var(--muted)}
+.an-c b{display:block;font-size:22px;font-weight:600;margin:2px 0}
+.an-c small{display:block;font-size:11.5px;color:var(--muted);line-height:1.35}
+.an-ok{color:var(--ok)}.an-med{color:var(--warn)}.an-mal{color:var(--bad)}.an-gris{color:var(--muted)}
+.an-b{display:grid;grid-template-columns:minmax(160px,34%) 1fr 200px;gap:10px;align-items:center;width:100%;background:none;border:1px solid transparent;border-radius:8px;padding:5px 6px;font:inherit;font-size:13px;color:inherit;text-align:left;cursor:pointer}
+.an-b .p{height:10px;border-radius:4px;background:var(--surface-2);overflow:hidden}.an-b .p i{display:block;height:100%;border-radius:4px}
+.an-b b{font-weight:600;font-variant-numeric:tabular-nums;text-align:right}
+.an-r-Reckitt{background:#7F77DD}.an-r-Terceros{background:var(--warn)}.an-r-Entrapetrol{background:var(--bad)}.an-r-aclarar{background:var(--muted)}
+.an-ley{display:inline-flex;align-items:center;gap:4px;margin-left:10px}.an-ley i{width:10px;height:10px;border-radius:2px;display:inline-block}
+.an-ruta{font-size:13px;font-weight:600;margin:12px 0 6px}
+.an-linea{display:flex;flex-wrap:wrap;gap:5px}
+.an-st{flex:1 1 110px;min-width:110px;border-radius:8px;padding:7px 9px;font:inherit;font-size:12px;text-align:left;border:1px solid transparent;cursor:pointer;color:inherit}
+.an-st b{display:block;font-size:16px;font-weight:600;margin-top:2px}.an-st small{display:block;font-size:11px;color:var(--muted)}
+.an-gps{background:color-mix(in srgb,var(--ok) 14%,var(--surface))}.an-fec{background:var(--surface-2)}.an-fuera{background:color-mix(in srgb,var(--bad) 13%,var(--surface))}.an-sin{background:var(--surface-2);opacity:.65}
+.an-it{border-top:1px solid var(--border);padding:10px 2px;display:grid;grid-template-columns:1fr auto;gap:4px 12px;align-items:start}
+.an-it .t{font-size:13.5px}.an-it .t b{font-weight:600}
+.an-it .ev{grid-column:1/-1;font-size:12px;color:var(--muted);padding-left:10px;border-left:2px solid var(--border);white-space:pre-line}
+.an-tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:999px;background:var(--surface-2);color:var(--muted);margin-left:6px}
+.an-tag.mal{background:color-mix(in srgb,var(--bad) 14%,var(--surface));color:var(--bad)}.an-tag.ok{background:color-mix(in srgb,var(--ok) 14%,var(--surface));color:var(--ok)}
+@media (max-width:700px){.an-b{grid-template-columns:1fr auto}.an-b .p{grid-column:1/-1;grid-row:2}}
 .ca-fila{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .ca-fila input{flex:1;min-width:180px}
 .ca-quien{margin-left:4px}
@@ -1764,9 +1796,34 @@ const responsable = causa => causa === SIN_HISTORIAL ? SIN_HISTORIAL : (CAUSAS_R
 // registro guardado en la base: "fecha|campo|antes|después|causa|detalle|usuario" separados por ";;"
 // registro: "fecha|campo|antes|después|causa|detalle|usuario|costo|incidente|respaldo" (costo e incidente desde el 31-oct; respaldo
 // desde el 8-nov: con qué se prueba la causa, ver "respaldo de la causa")
+// 10-dic: campo 11, motivo (la clave de MOTIVOS_CAUSA: qué pasó exactamente). Las líneas anteriores no lo traen: motivoDe lo deduce
 const reprogsDe = v => String(v.reprog||'').split(';;').map(x => x.trim()).filter(Boolean)
-  .map(x => { const [fecha, campo, antes, despues, causa, detalle, usuario, costo, incidente, respaldo] = x.split('|');
-    return {fecha, campo, antes, despues, causa, detalle, usuario, costo: Number(costo)||0, incidente: incidente||'', respaldo: respaldo||''}; });
+  .map(x => { const [fecha, campo, antes, despues, causa, detalle, usuario, costo, incidente, respaldo, motivo] = x.split('|');
+    return {fecha, campo, antes, despues, causa, detalle, usuario, costo: Number(costo)||0, incidente: incidente||'', respaldo: respaldo||'', motivo: (motivo||'').trim()}; });
+/* ---------- motivo exacto del cambio de fecha (10-dic, pedido del usuario para la pantalla 📏 ANS Reckitt) ----------
+ * «medir cuando ha sido por falla de ETP… no que ETP ha cambiado fecha en sistema porque lo hace basado en cliente, sino que realmente
+ * haya sido por no tener vehículo»; y las demoras del cliente: no estaba listo, bodegajes o días libres sin pagar, el destino no recibe
+ * (patio alterno o espera para descargar); y de terceros: sin citas en puerto, el patio no entrega el contenedor.
+ * Debajo de la causa (que sigue igual) se elige el motivo; se pide solo cuando la fecha se ATRASA (adelantar no es una demora). */
+const MOTIVOS_CAUSA = {
+  'Cliente (Reckitt)': [['noListo', 'No estaba listo'], ['programacion', 'Cambió la programación'], ['bodegajes', 'Bodegajes o días libres sin liquidar'], ['noRecibe', 'El destino no recibe']],
+  'Transportadora (Entrapetrol)': [['sinVehiculo', 'Sin vehículo'], ['conductor', 'Conductor no llegó o canceló'], ['varado', 'Vehículo varado'], ['docsVehiculo', 'Documentos del vehículo'], ['errorProg', 'Error de programación']],
+  'Patio, puerto o naviera': [['sinCitas', 'Sin citas en puerto o patio'], ['patioNoEntrega', 'El patio no entrega el contenedor'], ['otroTerceros', 'Otro']],
+};
+const motivosDe = causa => MOTIVOS_CAUSA[causa] || [];
+const nombreMotivo = k => (Object.values(MOTIVOS_CAUSA).flat().find(m => m[0] === k) || ['', ''])[1];
+// el motivo de una línea: el registrado o, en las anteriores al 10-dic, el que se deduce de su detalle y respaldo → {k, deducido}
+// (k '' = no se sabe: en Entrapetrol queda «por aclarar qué pasó»). 'Puerto o naviera' es el nombre viejo de la causa de terceros.
+function motivoDe(r){
+  const lista = motivosDe(r.causa === 'Puerto o naviera' ? 'Patio, puerto o naviera' : r.causa);
+  if (r.motivo && lista.some(m => m[0] === r.motivo)) return {k: r.motivo, deducido: false};
+  const t = minus(`${r.detalle || ''} ${r.respaldo || ''} ${r.incidente || ''}`);
+  if (responsable(r.causa) === 'Reckitt')
+    return {k: /programaci/.test(t) ? 'programacion' : /bodegaj|dias libres|liberaci|revalid|almacenaj/.test(t) ? 'bodegajes'
+      : /no recib|no reciben|congesti|sin espacio|no hay espacio|patio alterno|bodega de paso/.test(t) ? 'noRecibe' : 'noListo', deducido: true};
+  if (/^(Patio|Puerto)/.test(r.causa || '')) return {k: /cita/.test(t) ? 'sinCitas' : /no entreg|inventario|sin contenedor|no hay contenedor/.test(t) ? 'patioNoEntrega' : 'otroTerceros', deducido: true};
+  return {k: '', deducido: true};
+}
 /* ---------- respaldo de la causa (8-nov, regla del usuario) ----------
  * En el sistema las fechas siempre las mueve Entrapetrol; lo que prueba que el cambio fue del cliente es su correo. Al mover una
  * fecha con causa Cliente, el coordinador dice quién lo pidió y por dónde: si fue por correo y LogxIA ya lo leyó, ese correo es el
@@ -1820,10 +1877,12 @@ function fechasMovidas(v, ch){
 // agregarExtras): antes mandaba el texto completo armado con su copia en memoria y pisaba la línea que otra persona acababa de guardar.
 // Y si la persona editó la lista de extracostos en la misma ventana (ch.conceptoExtra), el costo se suma a SU lista: antes se partía
 // de la del viaje y lo que acababa de escribir en las filas de extracostos se perdía.
-function conCausa(v, ch, movidas, causa, detalle, usuario, costo, incidente, respaldo){
+// 10-dic: motivo = la clave de MOTIVOS_CAUSA (campo 11 de la línea); solo si es de esa causa
+function conCausa(v, ch, movidas, causa, detalle, usuario, costo, incidente, respaldo, motivo){
   const limpio = t => String(t||'').replace(/[|;]/g, ' ').trim();
   const $c = Number(String(costo||'').replace(/[^\d]/g, '')) || 0;
-  const nuevas = movidas.map((m, i) => [HOY, m.campo, m.antes, m.despues, causa, limpio(detalle), limpio(usuario), i ? '' : ($c || ''), i ? '' : limpio(incidente), limpio(respaldo)].join('|').replace(/\|+$/, ''));
+  const mot = motivosDe(causa).some(m => m[0] === motivo) ? motivo : '';
+  const nuevas = movidas.map((m, i) => [HOY, m.campo, m.antes, m.despues, causa, limpio(detalle), limpio(usuario), i ? '' : ($c || ''), i ? '' : limpio(incidente), limpio(respaldo), mot].join('|').replace(/\|+$/, ''));
   const out = {...ch, reprog: [String(v.reprog||'').trim(), ...nuevas].filter(Boolean).join(' ;; ')};
   if (causa === 'Corrección de dato') movidas.forEach(m => { if (m.plan && (v[m.plan] === m.antes || !v[m.plan])) out[m.plan] = m.despues; });
   // costo del cambio que se cobra a Reckitt (pendiente de su aprobación): el que pidió Reckitt y, desde el 9-nov, el de terceros
@@ -1872,9 +1931,10 @@ function unirLineasReprog(textoActual, lineas, completo){
   const campo = l => minus(String(l).split('|')[1] || '').trim();
   L.forEach((l, i) => { ultima[campo(l)] = i; });
   let cambio = false;
-  // si la que llega trae respaldo y la que ya estaba no, se le completa
-  const completar = (i, l) => { const p = L[i].split('|'), resp = (l.split('|')[9] || '').trim();
-    if (resp && !(p[9] || '').trim()) { while (p.length < 10) p.push(''); p[9] = resp; L[i] = p.join('|'); cambio = true; } };
+  // si la que llega trae respaldo (campo 10) o motivo (campo 11, 10-dic) y la que ya estaba no, se le completa
+  const completar = (i, l) => { const p = L[i].split('|'), q = l.split('|');
+    [9, 10].forEach(n => { const x = (q[n] || '').trim(); if (x && !(p[n] || '').trim()) { while (p.length <= n) p.push(''); p[n] = x; cambio = true; } });
+    L[i] = p.join('|'); };
   let resto = [].concat(lineas || []).flatMap(x => String(x||'').split(';;')).map(x => x.trim()).filter(Boolean);
   if (completo) {
     const libres = {};
@@ -4380,7 +4440,7 @@ function aplicarDatos(j, clave, guardadoEn){
     window.REGISTRO = j.registro || null;   // vehículos y conductores con sus datos, solo el equipo (registro.js)   // calificación de conductores, solo el equipo (calificacion.js)
     window.SEG_INICIO = j.seguimiento || '';
     window.INSUMOS = j.insumos || null;   // lo que entra a LogxIA, solo día y viaje (📊 Indicadores: kpis-cliente.js)
-    if (typeof etiquetaKC === 'function') etiquetaKC(); if (typeof etiquetaKL === 'function') etiquetaKL();
+    if (typeof etiquetaKC === 'function') etiquetaKC(); if (typeof etiquetaKL === 'function') etiquetaKL(); if (typeof etiquetaANS === 'function') etiquetaANS();
     window.CLAVE = clave;
     try { localStorage.setItem('rkt-clave', clave); } catch(e) {}
     if (new URLSearchParams(location.search).has('clave')) { const u = new URL(location.href); u.searchParams.delete('clave'); history.replaceState(null, '', u); }
@@ -6977,6 +7037,7 @@ function htmlCausa(v, conCosto){
   return `<div class="ca-box" data-ca-v="${esc(v.id)}" data-medio="teléfono">
     <div class="ca-l">¿Por qué se mueve?</div>
     <div class="ca-causas">${CAUSAS_ELEGIR.map(([c]) => `<button type="button" class="ca-c" data-causa="${esc(c)}">${esc(c)}</button>`).join('')}</div>
+    <div class="ca-mot hidden"><span class="ca-l">¿Qué pasó exactamente?</span><span class="ca-mots"></span></div>
     <div class="ca-cli hidden"><div class="ca-fila">
       <label class="ca-l">¿Quién lo pidió? <select class="ca-quien">${PERSONAS_CAMBIO.map(([k, n]) => `<option value="${k}"${k === quien ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
       <span class="ca-l">¿Por dónde?</span><span class="ca-medios">${MEDIOS_CAMBIO.map(m => `<button type="button" class="ca-m${m === 'teléfono' ? ' on' : ''}" data-medio="${m}">${m.charAt(0).toUpperCase() + m.slice(1)}</button>`).join('')}</span></div>
@@ -7006,8 +7067,11 @@ function leerCausa(box){
   const v = viajePorId(box.dataset.caV), causa = box.dataset.causa || '', r = responsable(causa);
   const quienK = (box.querySelector('.ca-quien') || {}).value || '', quien = (PERSONAS_CAMBIO.find(p => p[0] === quienK) || ['', ''])[1];
   const medio = box.dataset.medio || 'teléfono', detalle = (box.querySelector('.ca-det') || {}).value?.trim() || '';
-  const d = {causa, quienK, quien, medio, detalle, costo: (box.querySelector('.ca-costo') || {}).value || '', incidente: (box.querySelector('.ca-inc') || {}).value || ''};
+  const motivo = motivosDe(causa).some(m => m[0] === box.dataset.motivo) ? box.dataset.motivo : '';
+  const d = {causa, quienK, quien, medio, detalle, motivo, costo: (box.querySelector('.ca-costo') || {}).value || '', incidente: (box.querySelector('.ca-inc') || {}).value || ''};
   if (!causa) return {...d, error: 'Elija la causa del cambio de fecha'};
+  // 10-dic (📏 ANS Reckitt): el motivo exacto se pide cuando alguna fecha se atrasa; adelantar no es una demora
+  if (motivosDe(causa).length && !motivo && atrasaCausa(box)) return {...d, error: 'Elija qué pasó exactamente (debajo de la causa)'};
   if (r === 'Terceros' && !detalle) return {...d, error: 'Escriba qué pasó: va en el aviso al cliente'};
   const corto = t => String(t || '').replace(/[|;]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
   let respaldo = '';
@@ -7023,6 +7087,10 @@ function pintarCausa(box){
   box.querySelectorAll('.ca-c').forEach(b => b.classList.toggle('on', b.dataset.causa === causa));
   box.querySelectorAll('.ca-m').forEach(b => b.classList.toggle('on', b.dataset.medio === box.dataset.medio));
   box.querySelector('.ca-cli').classList.toggle('hidden', !cli);
+  // 10-dic: el motivo exacto de esa causa (solo si alguna fecha se atrasa)
+  const mots = motivosDe(causa), pideMot = !!mots.length && atrasaCausa(box), mot = box.querySelector('.ca-mot');
+  mot.classList.toggle('hidden', !pideMot);
+  if (pideMot) mot.querySelector('.ca-mots').innerHTML = mots.map(([k, n]) => `<button type="button" class="ca-mo${k === box.dataset.motivo ? ' on' : ''}" data-motivo="${esc(k)}">${esc(n)}</button>`).join('');
   const det = box.querySelector('.ca-det');
   det.placeholder = ter ? (causa.startsWith('Patio') ? '¿Qué pasó? (ej: el patio no tenía citas de retiro para el 10 nov)' : '¿Qué pasó? (ej: paro camionero en la vía a Buenaventura)') : 'Detalle (opcional)';
   const d = leerCausa(box), c = cli && box.dataset.medio === 'correo' ? correoDelCliente(v, d.quienK) : null;
@@ -7045,11 +7113,16 @@ const lvCortoCa = (t, n) => { t = String(t || '').replace(/\s+/g, ' ').trim(); r
 const diaHoraCa = x => { const d = new Date(x); return isNaN(d) ? '' : d.toLocaleString('es-CO', {weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'America/Bogota'}); };
 document.addEventListener('click', e => {
   const box = e.target.closest('.ca-box'); if (!box) return;
-  const c = e.target.closest('.ca-c'), m = e.target.closest('.ca-m');
-  if (c) { box.dataset.causa = box.dataset.causa === c.dataset.causa ? '' : c.dataset.causa; pintarCausa(box); }
+  const c = e.target.closest('.ca-c'), m = e.target.closest('.ca-m'), mo = e.target.closest('.ca-mo');
+  if (c) { box.dataset.causa = box.dataset.causa === c.dataset.causa ? '' : c.dataset.causa; box.dataset.motivo = ''; pintarCausa(box); }
   if (m) { box.dataset.medio = m.dataset.medio; pintarCausa(box); }
+  if (mo) { box.dataset.motivo = box.dataset.motivo === mo.dataset.motivo ? '' : mo.dataset.motivo; pintarCausa(box); }
 });
-document.addEventListener('input', e => { const box = e.target.closest('.ca-box'); if (box && e.target.matches('.ca-det, .ca-quien')) pintarCausa(box); });
+// ¿alguna de las fechas que se mueven queda más tarde? (con fechas que no se pueden comparar, se pregunta igual)
+function atrasaCausa(box){ return movidasCausa(box).some(m => { const d = dDias(m.antes, m.despues); return d === null || d > 0; }); }
+document.addEventListener('input', e => { const box = e.target.closest('.ca-box'); if (box && e.target.matches('.ca-det, .ca-quien')) pintarCausa(box);
+  // 10-dic: en el chat, al cambiar una fecha de la propuesta se vuelve a ver si se atrasa (pide o no el motivo exacto)
+  const pc = !box && e.target.matches && e.target.matches('[data-pc]') && e.target.closest('.pc'), b2 = pc && pc.querySelector('.ca-box'); if (b2) pintarCausa(b2); });
 document.addEventListener('change', e => { const box = e.target.closest('.ca-box'); if (box && e.target.matches('.ca-quien')) pintarCausa(box); });
 // envía el correo de acuerdo o el aviso (después de guardar el cambio); el servidor arma el mismo texto y responde a quién salió
 async function enviarCambio(v, movidas, d, usuario){
@@ -7295,7 +7368,7 @@ $('#mSave').onclick = () => {
     const box = $('#mCausaCaja .ca-box');
     causaSel = box ? leerCausa(box) : {error: 'Indique la causa del cambio de fecha'};
     if (causaSel.error) { $('#mCausa').classList.remove('hidden'); $('#mCausa').scrollIntoView({block: 'center', behavior: 'smooth'}); return toast(causaSel.error); }
-    cambios = conCausa(v, cambios, mov, causaSel.causa, causaSel.detalle, usuario, causaSel.costo, causaSel.incidente, causaSel.respaldo);
+    cambios = conCausa(v, cambios, mov, causaSel.causa, causaSel.detalle, usuario, causaSel.costo, causaSel.incidente, causaSel.respaldo, causaSel.motivo);
   }
   const agregar = sacarAgregar(cambios);   // 9-dic (revisión, semana 2, F4): lo que se suma en la base va aparte (datos.js paraEnviar)
   // la columna Estado de la base solo guarda las marcas (Novedad / Cancelado); la etapa sale de las fechas
@@ -8733,7 +8806,7 @@ function pintarProgramacion(){
       <td>${esc(f.r.pais)}<br><span class="sub">${esc(f.r.unidad)}</span></td><td>${esc(f.r.mn||'—')}<br><span class="sub">cierre ${fd(f.r.cierreDoc)} · ETD ${fd(f.r.etd)}</span></td>
       <td>${esc(f.r.booking || 'PTE')}<br><span class="sub">${esc(f.r.fwd)} · ${esc(f.r.puerto)}</span></td>
       <td><span class="tg" style="background:color-mix(in srgb, ${col} 15%, transparent);color:${col}">${txt}</span>${f.de ? ` <span class="sub">↻ según el cuadro del ${esc(cuadroTxt(f.de))}</span>` : ''}<br>${det}${notas}
-      ${movFecha || f.accion==='reusar' ? `<div style="margin-top:4px">${htmlCausas('prog-causa').replace('<select class="prog-causa">', `<select class="prog-causa" data-pc="${i}">`).replace('value="Cliente (Reckitt)"', 'value="Cliente (Reckitt)" selected')}</div>` : ''}</td></tr>`;
+      ${movFecha || f.accion==='reusar' ? `<div style="margin-top:4px">${htmlCausas('prog-causa').replace('<select class="prog-causa">', `<select class="prog-causa" data-pc="${i}">`).replace('value="Cliente (Reckitt)"', 'value="Cliente (Reckitt)" selected')} <select class="prog-motivo hidden" data-pm="${i}" aria-label="Qué pasó exactamente"></select></div>` : ''}</td></tr>`;
   };
   const n = k => PROG.filas.filter(f => f.accion===k).length;
   const Q = PROG.cuadre, cuadra = Q.enBase + Q.nuevos + Q.anulados.length === Q.contenedores;
@@ -8760,6 +8833,16 @@ function marcarDocProg(i){
   if (f && f.accion === 'documento' && m) m.checked = [...document.querySelectorAll(`#progLista [data-pd="${i}"]`)].some(x => x.checked);
 }
 
+// 10-dic (📏 ANS): al elegir otra causa en una fila, al lado sale «qué pasó exactamente» con los motivos de esa causa (con el cliente no:
+// el motivo es «cambió la programación»)
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('change', e => {
+  const s = e.target.closest && e.target.closest('.prog-causa[data-pc]'); if (!s) return;
+  const pm = document.querySelector(`.prog-motivo[data-pm="${s.dataset.pc}"]`); if (!pm) return;
+  const mots = s.value === 'Cliente (Reckitt)' ? [] : motivosDe(s.value);
+  pm.innerHTML = mots.length ? `<option value="">¿Qué pasó exactamente?</option>${mots.map(([k, n]) => `<option value="${esc(k)}">${esc(n)}</option>`).join('')}` : '';
+  pm.classList.toggle('hidden', !mots.length);
+});
+
 // op = {rapido, usuario}: "✓ Aplicar" desde la tarjeta de la acción (quien.js) aplica lo que la ventana trae marcado por defecto, sin abrirla
 async function aplicarProgramacion(op){
   const rapido = !!(op && op.rapido);
@@ -8777,6 +8860,15 @@ async function aplicarProgramacion(op){
   // 19-nov: los cancelados que Jhonier marcó CANCELADO y la persona dejó marcados (solo desde la ventana; el "Aplicar" rápido no cancela nada)
   const canSel = rapido ? [] : [...document.querySelectorAll('#progLista [data-pcan]:checked')].map(x => (PROG.cancelados || [])[+x.dataset.pcan]).filter(x => x && x.v);
   if (!sel.length && !canSel.length) return toast('No hay filas seleccionadas');
+  // 10-dic (📏 ANS, revisión): si se eligió otra causa que no es el cliente y la fecha se atrasa, se pide qué pasó exactamente, antes de
+  // escribir nada (con el cliente el motivo es «cambió la programación»: la fila viene de su cuadro)
+  for (const f of sel.filter(f => f.accion !== 'crear')) {
+    const i = PROG.filas.indexOf(f), causa = (document.querySelector(`.prog-causa[data-pc="${i}"]`) || {}).value || 'Cliente (Reckitt)';
+    if (causa === 'Cliente (Reckitt)' || !motivosDe(causa).length || !f.v) continue;
+    const atrasa = fechasMovidas(f.v, f.cambios || {}).some(m => { const d = dDias(m.antes, m.despues); return d === null || d > 0; });
+    const pm = document.querySelector(`.prog-motivo[data-pm="${i}"]`);
+    if (atrasa && !(pm && motivosDe(causa).some(m => m[0] === pm.value))) { if (pm) { pm.classList.remove('hidden'); pm.focus(); } return toast(`Fila ${f.r.n}: elija qué pasó exactamente (al lado de la causa)`); }
+  }
   // sin aplicar: la acción sigue pendiente. 9-dic: solo cuenta lo que la acción propone (lo que va marcado por defecto)
   // 9-dic (revisión): también desde la ventana; lo que no se marcó y estaba propuesto, en duda o «posible» deja la acción pendiente
   const quedan = PROG.filas.filter((f, i) => pendientePorAccion(f, P) && !marcadas.has(String(i))).length;
@@ -8812,7 +8904,8 @@ async function aplicarProgramacion(op){
       const mov = fechasMovidas(f.v, ch);
       // respaldo: el propio correo de la programación de Reckitt (causa Cliente); las otras causas quedan como se eligieron
       if (mov.length) ch = conCausa(f.v, ch, mov, causa, `Programación ${mesTxt} actualizada (correo ${(f.de || c).fecha.replace('T', ' ')})`, usuario, '', '',
-        responsable(causa) === 'Reckitt' ? `correo · Programación ${mesTxt} · ${c.firma || 'Reckitt'}` : '');
+        responsable(causa) === 'Reckitt' ? `correo · Programación ${mesTxt} · ${c.firma || 'Reckitt'}` : '',
+        causa === 'Cliente (Reckitt)' ? 'programacion' : (document.querySelector(`.prog-motivo[data-pm="${i}"]`) || {}).value || '');   // 10-dic (📏 ANS): el motivo exacto
       // 9-dic (revisión, semana 2, F4): la línea de reprogramación se suma en la base a la que haya (datos.js paraEnviar)
       const env = paraEnviar(ch, sacarAgregar(ch));
       // fuente programación: sus fechas son planes; aunque sean de hoy o pasadas no confirman ningún paso (Base.gs)
@@ -10328,7 +10421,7 @@ montarDevolucion();
 // Al recargar guarda la vista, el modo, los filtros y el punto de la página (sessionStorage rkt-estado) e inicio.js los devuelve:
 // se ve igual que antes. La dirección nueva (?v=<nueva>) evita la copia guardada del navegador y de GitHub Pages. La sesión
 // "Ingresar como" se conserva. En la copia local sin publicar (app/index.html) no hace nada.
-const VERSION_TABLERO = '97cf630caf';
+const VERSION_TABLERO = '67da3db7bd';
 const REVISAR_VERSION_MIN = 5;
 const ocupado = () => !!document.querySelector('.ov.open, #chat.open') || !!($('#mNCambios') && $('#mNCambios').textContent);
 // lo que se ve ahora (vista, modo, filtros, punto de la página), para dejarlo igual después de recargar (inicio.js restaurarEstado)
@@ -11733,6 +11826,351 @@ function pintarKL(){
   pintarTareaKL();
 }
 montarKL();
+/* ---------- ans.js · 📏 ANS Reckitt: cumplimiento, días perdidos por causa y tiempos por etapa (10-dic-2026) ----------
+ * Capa: pantalla (con sus cálculos, como kpis-vivo.js y kpis-lean.js). Solo para el equipo; solo informa, no escribe nada.
+ * Pedido del usuario (10-dic): «Revisemos el ANS que llegó y creemos la vista de KPIs para ver cómo estamos», medir los retrasos de las
+ * importaciones porque no están pagos los días libres, los cambios de plan por correos del cliente y las fallas REALES de ETP («no que
+ * ETP ha cambiado fecha en sistema porque lo hace basado en cliente, sino que realmente haya sido por no tener vehículo»). Luego:
+ *  - «no entiendo por qué la colocación EXPO está en 76 % si no hay evidencia de que no se haya cumplido» → el número grande es lo que
+ *    responde ETP; quién movió las fechas va debajo, como conteo, no como falla. Lo programado a futuro no cuenta.
+ *  - las demoras: el cliente aplazó, patios que no entregan el contenedor, bajar a un patio alterno porque no reciben, días perdidos
+ *    porque no recibían, sin citas en puerto → «¿Dónde se pierden los días?», por causa y responsable.
+ *  - «todo debe ser medible y linkeable a la información del tablero» → cada número abre sus viajes, con la evidencia (el cambio con su
+ *    causa, el correo, la novedad) y «Abrir el viaje».
+ *  - los tiempos del GPS (kpis-tiempos.js) → «Tiempos por etapa» por ruta: recoger el vacío, ir a llenar, llenar, viajar a Buenaventura
+ *    o Cartagena, entregar y facturar; con el GPS (horas) donde hay registro y con las fechas del tablero (días) donde no.
+ * Mockups aprobados el 10-dic («Sí, constrúyela»). Metas del ANS de Reckitt (27-nov): 98 %, facturar en máximo 3 días.
+ * Reglas:
+ *  - Cumplimiento por paso hecho (hitosATiempo del dominio: lo que pidió el cliente o un tercero se mide contra la fecha nueva). Un paso
+ *    tarde sin causa cuenta como no cumplido, marcado «por aclarar».
+ *  - Días perdidos: de los cambios de fecha que ATRASAN (adelantar no es demora), por el motivo exacto (dominio motivoDe: el registrado o
+ *    el que se deduce del detalle); y medidos sin cambio de fecha: importación esperando en puerto con documentos listos (bodegajes o
+ *    días libres), contenedor en un patio alterno (subviaje) y espera para descargar en destino (estimada con el tránsito de la ruta).
+ *  - Nada de esto cambia los otros indicadores ni lo que ve otra área.
+ * Prefijo CSS: an-. */
+const ANS = {op: '', per: 'todo', det: null};
+const ANS_PER = {mes: 'Este mes', ant: 'Mes anterior', todo: 'Desde el inicio'};
+const ANS_META = 98, ANS_FACT_DIAS = 3, ANS_DOC_RETIRO = 2, ANS_INICIO = '2026-10-23';
+// días de camino del puerto a la bodega (IMPO) para estimar la espera en destino; el usuario los ajusta
+const ANS_TRANSITO = {'Buenaventura|Cali / Yumbo': 1, Buenaventura: 2, Cartagena: 3}, ANS_TRANSITO_OTRO = 2;
+const ANS_RX_BODEGAJE = /bodegaj|dias libres|liberaci|revalid|almacenaj|arim/;
+const ANS_RX_DESCARGUE = /descarg|espera|recib|cita|bodega/;
+// causas de los días perdidos, en orden; r = responsable (color de la barra)
+const ANS_CAUSAS = [
+  ['programacion', 'Cliente cambió la programación', 'Reckitt'], ['bodegajes', 'Bodegajes o días libres sin liquidar (IMPO)', 'Reckitt'],
+  ['patioAlterno', 'Destino no recibe: baja a patio alterno', 'Reckitt'], ['esperaDescargue', 'Destino no recibe: espera para descargar', 'Reckitt'],
+  ['noRecibe', 'Destino no recibe (cambio de fecha)', 'Reckitt'], ['noListo', 'Cliente aplazó: no estaba listo u otro pedido', 'Reckitt'],
+  ['sinCitas', 'Sin citas en puerto o patio', 'Terceros'], ['patioNoEntrega', 'El patio no entrega el contenedor', 'Terceros'],
+  ['otroTerceros', 'Patio, puerto o naviera (otro)', 'Terceros'], ['externo', 'Paro, vía o clima', 'Terceros'],
+  ['sinVehiculo', 'ETP: sin vehículo', 'Entrapetrol'], ['conductor', 'ETP: conductor no llegó o canceló', 'Entrapetrol'],
+  ['varado', 'ETP: vehículo varado', 'Entrapetrol'], ['docsVehiculo', 'ETP: documentos del vehículo', 'Entrapetrol'],
+  ['errorProg', 'ETP: error de programación', 'Entrapetrol'], ['etpAclarar', 'ETP: por aclarar qué pasó', 'Entrapetrol'],
+  ['aclarar', 'Sin causa: por aclarar', 'aclarar']];
+
+/* ---------- periodo y ayudas ---------- */
+function ansRango(){
+  const [y, m] = HOY.slice(0, 7).split('-').map(Number), iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  if (ANS.per === 'mes') return [iso(new Date(y, m - 1, 1)), HOY];
+  if (ANS.per === 'ant') return [iso(new Date(y, m - 2, 1)), iso(new Date(y, m - 1, 0))];
+  return [ANS_INICIO, HOY];
+}
+const ansEnPer = d => { const s = String(d || '').slice(0, 10); if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false; const [a, b] = ansRango(); return s >= a && s <= b; };
+const ansD10 = x => String(x || '').slice(0, 10);
+// la fecha del paso si ya se HIZO (revisión 10-dic): la regla del dominio (cumplido: pasada y confirmada; lo anterior al 5-nov y lo de un
+// viaje cerrado cuentan) y, como pasoHecho, la fecha de hoy escrita a mano hoy todavía no (puede ser la cita). Una fecha pasada sin
+// confirmar es «por confirmar»: no se mide como hecha
+const ansHecho = (v, k) => { const f = cumplido(v, k); if (!f) return ''; const c = confirmacion(v, k);
+  return c && c.fuente === 'fecha' && c.fecha === HOY && String(c.cuando || '').slice(0, 10) <= c.fecha && k !== 'fechaLevante' ? '' : f; };
+const ansCancelado = v => situacion(v) === 'Cancelado' || v.estado === 'Cancelado' || v.estadoHoja === 'Cancelado';
+// días que ya explican los cambios de fecha de esos campos (los que atrasan; sin «Corrección de dato»), el paso que más corrió.
+// sin = claves de motivo que NO se restan (las que mide la propia fuente). Para no contar dos veces los mismos días (revisión 10-dic)
+function ansExplicado(v, campos, sin){
+  const por = {}; reprogsDe(v).filter(r => campos.includes(r.campo) && r.causa !== 'Corrección de dato' && !(sin || []).includes(motivoDe(r).k)).forEach(r => {
+    const d = dDias(r.antes, r.despues); if (d > 0) por[r.campo] = (por[r.campo] || 0) + d; });
+  return Math.max(0, ...Object.values(por));
+}
+const ansVale = v => v && !v.padre && !esPrueba(v) && !ansCancelado(v) && (!ANS.op || v.operacion === ANS.op);
+const ansPct = (n, t) => t ? Math.round(n / t * 100) : null;
+// mediana de verdad: con un número par de viajes, el promedio de los dos del medio (revisión 10-dic)
+const ansMediana = L => { const s = L.filter(x => x != null && isFinite(x)).sort((a, b) => a - b), n = s.length; return !n ? null : n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2; };
+const ansNum = x => String(Math.round(x * 10) / 10).replace('.', ',');
+const ansDias = x => `${ansNum(x)} ${x === 1 ? 'día' : 'días'}`;
+const ansPl = (n, s, p) => `${n} ${n === 1 ? s : p || s + 's'}`;
+const ansHoras = min => min == null ? '—' : min < 60 ? `${Math.round(min)} min` : `${ansNum(min / 60)} h`;
+// el puerto viene como código (BUN, CTG) o con nombre; la ciudad sale del destino y, si no lo dice, de la bodega
+// (10-dic, datos reales: «DHL Cortijo» está en Yumbo; Agecolda y Reckitt en Cali / Yumbo; AGV bodega 11 y Solistica en Bogotá)
+function ansPuerto(v){ const t = minus(v.puerto || '');
+  return /buenav|\bbun\b|sprbun|tcbuen|aguadul/.test(t) ? 'Buenaventura' : /cartag|\bctg\b|contecar|manga|sprc/.test(t) ? 'Cartagena' : ''; }
+function ansCiudad(v){ const c = minus(v.destino || ''), b = minus(v.bodega || '');
+  if (/bogot|funza|mosquera|siberia/.test(c)) return 'Bogotá';
+  if (/cali|yumbo|palmira|jamund/.test(c)) return 'Cali / Yumbo';
+  if (/bogot|agv|solisti|funza|mosquera|siberia/.test(b)) return 'Bogotá';
+  if (/cali|yumbo|agecolda|reckitt|dhl/.test(`${b} ${c}`)) return 'Cali / Yumbo';
+  return 'otro destino'; }
+function ansTransito(v){ const p = ansPuerto(v); return ANS_TRANSITO[p + '|' + ansCiudad(v)] || ANS_TRANSITO[p] || ANS_TRANSITO_OTRO; }
+// lo que dice un cambio de fecha, en una línea
+const ansLineaCambio = r => `${fd(r.antes)} → ${fd(r.despues)} · ${r.causa || 'sin causa'}${r.motivo ? ' · ' + nombreMotivo(r.motivo) : ''}${r.detalle ? ': ' + r.detalle : ''}${r.respaldo ? ' · respaldo: ' + r.respaldo : ''}${r.usuario ? ' · ' + r.usuario : ''} (${fd(r.fecha)})`;
+// correos de LogxIA y novedades del viaje que hablan de algo (para la evidencia)
+// (primero el texto, que es barato; el viaje de la fila se busca solo en las que hablan de eso y queda guardado: viajeDeAccion tarda ~3 ms)
+// revisión 10-dic: una fila puede ser de varios viajes (un pedido con varios contenedores, un viaje por contenedor): todos los que coinciden
+const ANS_VIAJE_FILA = new WeakMap();
+const ansViajesFila = b => { if (!ANS_VIAJE_FILA.has(b)) { const s = new Set(viajesDe(datoDeAccion(b)).map(x => x.id)); if (b.viajeId) s.add(b.viajeId); ANS_VIAJE_FILA.set(b, s); } return ANS_VIAJE_FILA.get(b); };
+function ansCorreos(v, rx){ return (window.BITACORA || []).filter(b => rx.test(minus(`${b.asunto || ''} ${b.resumen || ''}`)) && ansViajesFila(b).has(v.id))
+  .map(b => `✉ ${fd(ansD10(b.fechaCorreo || b.registrado))} · ${String(b.asunto || '').slice(0, 70)} — ${String(b.resumen || '').replace(/\s+/g, ' ').slice(0, 160)}`); }
+function ansNovedades(v, rx){ return (window.NOVEDADES || []).filter(n => n.viaje === v.id && n.tipo !== 'Cambio' && rx.test(minus(n.texto || '')))
+  .map(n => `📝 ${fd(ansD10(n.fecha))} · ${n.usuario ? n.usuario + ': ' : ''}${String(n.texto || '').replace(/\s+/g, ' ').slice(0, 160)}`); }
+
+/* ---------- 1. cumplimiento del ANS (lo que responde ETP) ---------- */
+const ANS_METRICAS = [
+  {k: 'col', t: 'Colocación EXPO', s: 'llenado en planta', op: 'EXPO', hito: 'Llenado en planta'},
+  {k: 'pto', t: 'Entrega en puerto EXPO', op: 'EXPO', hito: 'Entrega en puerto'},
+  {k: 'dst', t: 'Llegada a destino IMPO', s: 'entrega en bodega', op: 'IMPO', hito: 'Entrega en bodega'},
+  {k: 'dev', t: 'Devolución de vacíos', s: 'IMPO, en el plazo', op: 'IMPO', tipo: 'dev'},
+  {k: 'fac', t: `Facturación ≤ ${ANS_FACT_DIAS} días`, s: 'desde que terminó el transporte', tipo: 'fac'}];
+function ansCumplimiento(lista){
+  return ANS_METRICAS.filter(m => !m.op || !ANS.op || m.op === ANS.op).map(m => {
+    const items = [];
+    lista.filter(v => ansVale(v) && (!m.op || v.operacion === m.op)).forEach(v => {
+      if (m.tipo === 'dev') {
+        if (!v.fechaLimite || !ansEnPer(ansHecho(v, 'fechaDevolucion'))) return;   // devuelto de verdad (confirmado o con tirilla)
+        const d = demora(v) || 0;
+        items.push({v, ok: d === 0, txt: `límite ${fd(v.fechaLimite)} · devuelto ${fd(v.fechaDevolucion)}${d ? ` · ${ansPl(d, 'día')} tarde` : ''}`, ev: d ? ansNovedades(v, /devoluc|vacio|patio|cita/) : []});
+        return;
+      }
+      if (m.tipo === 'fac') {
+        const f = leadFactura(v); if (!f || !f.hecho || !ansEnPer(v.fechaFactura)) return;
+        items.push({v, ok: f.dias <= ANS_FACT_DIAS, txt: `terminó ${fd(fechaFinTransporte(v))} · factura ${fd(v.fechaFactura)} · ${ansPl(f.dias, 'día')}`, ev: []});
+        return;
+      }
+      const t = hitosATiempo(v).find(x => x.hito === m.hito); if (!t || !ansEnPer(t.real)) return;
+      const d = desviosPlan(v).find(x => x.hito === m.hito), quien = d ? (responsable(d.causa) || 'Corrección') : '';
+      const campos = (HITOS_PLAN[v.operacion].find(h => h[0] === m.hito) || [, , []])[2];
+      const ev = reprogsDe(v).filter(r => campos.includes(r.campo) && r.causa !== 'Corrección de dato').map(ansLineaCambio);
+      items.push({v, ok: t.ok, quien, aclarar: !t.ok && quien === 'Sin causa',
+        txt: `fecha original ${fd(t.plan)} · hecho ${fd(t.real)}${quien ? ` · movió: ${quien === 'Sin historial' ? 'sin registro (antes del 30-oct)' : quien}` : ' · en la fecha original'}`, ev});
+    });
+    const mov = {}; items.forEach(x => { if (x.quien) mov[x.quien] = (mov[x.quien] || 0) + 1; });
+    return {...m, items, n: items.length, ok: items.filter(x => x.ok).length, aclarar: items.filter(x => x.aclarar).length, mov};
+  });
+}
+
+/* ---------- 2. ¿dónde se pierden los días? ---------- */
+function ansDiasPerdidos(lista){
+  const C = Object.fromEntries(ANS_CAUSAS.map(([k, t, r]) => [k, {k, t, r, items: []}]));
+  const todos = (typeof viajes !== 'undefined' ? viajes : lista);
+  // revisión 10-dic: cada día se cuenta una sola vez. Las fuentes medidas (b, c, d) restan lo que ya explican los cambios de fecha de
+  // otra causa en ese mismo paso (que van en a), y (a) no repite lo que una fuente medida ya contó
+  const medido = {bodegajes: new Set(), patio: new Set(), espera: new Set()};
+  // (c) contenedor en un patio alterno (subviaje): desde que se bajó hasta el urbano (o hoy, si sigue allí)
+  todos.filter(s => s.padre && !ansCancelado(s) && ansHecho(s, 'fechaDescargueSub')).forEach(s => {
+    const p = todos.find(x => x.id === s.padre); if (!ansVale(p)) return;
+    const urb = ansHecho(s, 'fechaUrbano'), sigue = !urb, fin = urb || HOY;
+    if (!ansEnPer(fin)) return;
+    const d = dDias(s.fechaDescargueSub, fin); if (d == null || d <= 0) return;
+    const mo = minus(s.motivoSub || ''), k = /cliente|recib/.test(mo) ? 'patioAlterno' : /paro|via|clima/.test(mo) ? 'externo' : /cita/.test(mo) ? 'sinCitas' : 'aclarar';
+    medido.patio.add(p.id);
+    C[k].items.push({v: p, abrir: p.id, dias: d, sigue, txt: `${s.patioSub || 'patio por definir'} · bajó ${fd(s.fechaDescargueSub)} · ${sigue ? 'sigue allí' : 'urbano ' + fd(s.fechaUrbano)} · motivo: ${s.motivoSub || 'sin motivo'}`,
+      tag: sigue ? ['sigue allí', 'mal'] : null, ev: [...ansNovedades(s, /./).slice(0, 3), ...ansNovedades(p, /patio|bodega de paso|recib|descarg/).slice(0, 3)], fuente: 'fechas'});
+  });
+  // (b) importación esperando en puerto con los documentos listos: bodegajes o días libres (antes de que hubiera fecha de retiro, no
+  // queda en ningún cambio de fecha). Se cuenta lo que pasa de ANS_DOC_RETIRO días, menos lo que explica un cambio del retiro de otra causa
+  lista.filter(v => ansVale(v) && v.operacion === 'IMPO' && ansHecho(v, 'fechaLevante') && ansEnPer(ansHecho(v, 'fechaRetiro'))).forEach(v => {
+    const e = dDias(v.fechaLevante, v.fechaRetiro); if (e == null) return;
+    const otros = ansExplicado(v, ['fechaRetiro', 'citaRetiro'], ['bodegajes']), resto = e - ANS_DOC_RETIRO - otros; if (resto <= 0) return;
+    const ev = [...ansCorreos(v, ANS_RX_BODEGAJE), ...ansNovedades(v, ANS_RX_BODEGAJE)];
+    medido.bodegajes.add(v.id);
+    C.bodegajes.items.push({v, dias: resto, txt: `documentos listos ${fd(v.fechaLevante)} · retiro ${fd(v.fechaRetiro)} · ${ansPl(e, 'día')} en puerto (meta ${ANS_DOC_RETIRO})${otros ? ` · ${ansPl(otros, 'día')} ya van en otra causa (cambio de fecha)` : ''}`,
+      tag: ev.length ? ['con correo o novedad de bodegajes', 'ok'] : ['sin correo que lo explique: revisar', 'mal'], ev, fuente: 'fechas'});
+  });
+  // (d) espera para descargar en destino (IMPO sin subviaje): del retiro a la entrega en bodega, menos el camino de la ruta y menos lo
+  // que explica un cambio de la entrega (un vehículo varado, el cliente que pidió otra fecha…: esos van en su causa)
+  const gps = window.GPS_PARADAS || [];
+  lista.filter(v => ansVale(v) && v.operacion === 'IMPO' && ansHecho(v, 'fechaRetiro') && ansEnPer(ansHecho(v, 'fechaCargue')) && !todos.some(s => s.padre === v.id && !ansCancelado(s))).forEach(v => {
+    const tot = dDias(v.fechaRetiro, v.fechaCargue), tr = ansTransito(v); if (tot == null) return;
+    const otros = ansExplicado(v, ['fechaCargue'], []), e = tot - tr - otros; if (e <= 0) return;
+    const enBod = tiemposGps(v, gps, Date.now()).find(x => x.tipo === 'parada' && x.etapa === 'Bodega' && x.estado === 'cerrada');
+    medido.espera.add(v.id);
+    C.esperaDescargue.items.push({v, dias: e, txt: `retiro ${fd(v.fechaRetiro)} · entrega ${fd(v.fechaCargue)} · ${ansPl(tot, 'día')}, el camino toma unos ${tr}${otros ? ` · ${ansPl(otros, 'día')} ya van en otra causa (cambio de fecha)` : ''}${enBod ? ` · GPS: ${ansHoras(enBod.min)} en ${enBod.lugar}` : ''}`,
+      tag: enBod ? ['con GPS', 'ok'] : ['estimado', ''], ev: ansNovedades(v, ANS_RX_DESCARGUE), fuente: enBod ? 'gps' : 'estimado'});
+  });
+  // (a) los cambios de fecha que atrasan, por motivo; el viaje pierde por motivo lo del paso que más corrió
+  lista.filter(ansVale).forEach(v => {
+    const porMot = {}, finales = v.operacion === 'IMPO' ? ['fechaCargue'] : ['fechaEntregaPuerto', 'citaIngreso'];
+    reprogsDe(v).filter(r => r.causa !== 'Corrección de dato' && ansEnPer(r.fecha)).forEach(r => {
+      const d = dDias(r.antes, r.despues); if (d == null || d <= 0) return;
+      const resp = responsable(r.causa), m = motivoDe(r);
+      let k = resp === 'Entrapetrol' ? (m.k || 'etpAclarar') : /^Externo/.test(r.causa) ? 'externo' : resp === 'Terceros' || resp === 'Reckitt' ? m.k : 'aclarar';
+      if (!C[k]) k = 'aclarar';
+      if (k === 'bodegajes' && medido.bodegajes.has(v.id) && ['fechaRetiro', 'citaRetiro'].includes(r.campo)) return;   // ya está en la espera medida (b)
+      if (k === 'noRecibe' && medido.patio.has(v.id) && finales.includes(r.campo)) return;   // ya están los días del patio alterno (c)
+      const x = porMot[k] = porMot[k] || {campos: {}, ev: [], deducido: false};
+      x.campos[r.campo] = (x.campos[r.campo] || 0) + d; x.ev.push(ansLineaCambio(r)); if (m.deducido) x.deducido = true;
+    });
+    Object.entries(porMot).forEach(([k, x]) => C[k].items.push({v, dias: Math.max(...Object.values(x.campos)), txt: `${ansPl(x.ev.length, 'cambio')} de fecha que atrasó`,
+      tag: x.deducido && !['etpAclarar', 'aclarar'].includes(k) ? ['motivo deducido del detalle', ''] : null, ev: x.ev, fuente: 'cambios'}));
+    // un paso que se corrió sin ningún cambio registrado (después del 30-oct): por aclarar, salvo que una fuente medida ya cuente esos días
+    const yaMedido = h => (h === 'Retiro en puerto' && medido.bodegajes.has(v.id)) || (h === 'Entrega en bodega' && (medido.espera.has(v.id) || medido.patio.has(v.id)))
+      || (h === 'Entrega en puerto' && medido.patio.has(v.id));
+    desviosPlan(v).filter(d => d.causa === 'Sin causa' && d.dias > 0 && ansEnPer(d.actual) && !yaMedido(d.hito)).forEach(d =>
+      C.aclarar.items.push({v, dias: d.dias, txt: `${d.hito}: ${fd(d.plan)} → ${fd(d.actual)} sin causa registrada`, ev: [], fuente: 'fechas'}));
+  });
+  return Object.values(C).map(c => ({...c, items: c.items.sort((a, b) => b.dias - a.dias), dias: c.items.reduce((s, x) => s + x.dias, 0),
+    viajes: new Set(c.items.map(x => x.v.id)).size, sigue: c.items.filter(x => x.sigue).length})).filter(c => c.items.length);
+}
+
+/* ---------- 3. tiempos por etapa, por ruta ---------- */
+// cada etapa: gps = [tipo, etapa] en tiemposGps; f = [desde, hasta] en fechas del tablero; meta en días (fuera = rojo)
+const ANS_ETAPAS = {
+  EXPO: [{k: 'patio', t: 'Recoger vacío en patio', gps: ['parada', 'Patio']}, {k: 'pp', t: 'Patio → planta', gps: ['transito', 'Patio → Llenado'], f: ['fechaRetiro', 'fechaCargue']},
+    {k: 'llen', t: 'Llenando en planta', gps: ['parada', 'Llenado']}, {k: 'via', t: 'Planta → puerto', gps: ['transito', 'Llenado → Puerto'], f: ['fechaCargue', 'fechaEntregaPuerto']},
+    {k: 'pto', t: 'Entregando en puerto', gps: ['parada', 'Puerto']}, {k: 'fac', t: 'Entrega → factura', fac: true, meta: ANS_FACT_DIAS}],
+  IMPO: [{k: 'doc', t: 'Documentos → retiro en puerto', f: ['fechaLevante', 'fechaRetiro'], meta: ANS_DOC_RETIRO}, {k: 'ret', t: 'Retirando en puerto', gps: ['parada', 'Retiro lleno']},
+    {k: 'via', t: 'Puerto → bodega', gps: ['transito', 'Retiro lleno → Bodega'], f: ['fechaRetiro', 'fechaCargue']}, {k: 'bod', t: 'Descargando en bodega', gps: ['parada', 'Bodega']},
+    {k: 'dev', t: 'Bodega → devolución del vacío', f: ['fechaCargue', 'fechaDevolucion']}, {k: 'fac', t: 'Fin → factura', fac: true, meta: ANS_FACT_DIAS}],
+  NACIONAL: [{k: 'via', t: 'Recogida → entrega', gps: ['transito', 'Recogida → Entrega'], f: ['fechaRetiro', 'fechaCargue']}, {k: 'fac', t: 'Entrega → factura', fac: true, meta: ANS_FACT_DIAS}]};
+function ansRutaDe(v){
+  if (v.operacion === 'EXPO') return `EXPO · Planta → ${ansPuerto(v) || 'otro puerto'}`;
+  if (v.operacion === 'IMPO') return `IMPO · ${ansPuerto(v) || 'otro puerto'} → ${ansCiudad(v)}`;
+  return `Nacional · ${v.origen || v.lugarCargue || 'origen'} → ${v.destino || 'destino'}`;
+}
+function ansTiempos(lista){
+  const gps = window.GPS_PARADAS || [], R = {}, ahora = Date.now();
+  lista.filter(v => ansVale(v) && ansEnPer(v.fechaCargue || v.fechaRetiro)).forEach(v => {
+    const et = ANS_ETAPAS[v.operacion]; if (!et) return;
+    const ruta = ansRutaDe(v), r = R[ruta] = R[ruta] || {ruta, op: v.operacion, et: et.map(e => ({...e, items: []}))};
+    const G = gps.some(f => f.viaje === v.id) ? tiemposGps(v, gps, ahora) : [];
+    r.et.forEach(e => {
+      if (e.fac) { const f = leadFactura(v); if (f && f.hecho) e.items.push({v, dias: f.dias, txt: `terminó ${fd(fechaFinTransporte(v))} · factura ${fd(v.fechaFactura)}`}); return; }
+      const g = e.gps && G.find(x => x.tipo === e.gps[0] && x.etapa === e.gps[1] && x.estado === 'cerrada' && x.min != null);
+      const d = e.f && ansHecho(v, e.f[1]) ? dDias(v[e.f[0]], v[e.f[1]]) : null;
+      if (g) e.items.push({v, min: g.min, dias: d != null && d >= 0 ? d : null, txt: `GPS: ${ansHoras(g.min)}${g.lugar ? ' en ' + g.lugar : ''}${d != null && d >= 0 ? ` · fechas: ${ansPl(d, 'día')}` : ''}`});
+      else if (d != null && d >= 0) e.items.push({v, dias: d, txt: `${fd(v[e.f[0]])} → ${fd(v[e.f[1]])} · ${ansPl(d, 'día')} (sin GPS)`});
+    });
+  });
+  return Object.values(R).map(r => ({...r, n: new Set(r.et.flatMap(e => e.items.map(x => x.v.id))).size, et: r.et.map(e => {
+    const conG = e.items.filter(x => x.min != null), conD = e.items.filter(x => x.dias != null);
+    const usaGps = conG.length > 0, med = usaGps ? ansMediana(conG.map(x => x.min)) : ansMediana(conD.map(x => x.dias));
+    return {...e, usaGps, med, nMed: usaGps ? conG.length : conD.length, fuera: !usaGps && e.meta != null && med != null && med > e.meta};
+  })})).sort((a, b) => b.n - a.n);
+}
+
+/* ---------- pantalla ---------- */
+function montarANS(){
+  const ref = $('#btnCsv'); if (!ref || $('#v-ans')) return;
+  ref.insertAdjacentHTML('beforebegin', `<button class="btn hidden" id="btnANS" title="El ANS de Reckitt: cumplimiento de lo que responde ETP, dónde se pierden los días y cuánto dura cada etapa. Cada número abre sus viajes">📏 ANS Reckitt</button>`);
+  document.body.insertAdjacentHTML('beforeend', `<section id="v-ans" class="kl-capa hidden" role="dialog" aria-modal="true" aria-label="ANS Reckitt">
+  <div class="kl">
+    <div class="kl-top"><button class="kl-volver" id="anVolver">← Volver al tablero</button>
+      <div class="kl-chips" id="anOp" role="group" aria-label="Operación">${[['', 'Todas'], ['EXPO', 'EXPO'], ['IMPO', 'IMPO'], ['NACIONAL', 'Nacional']].map(([k, l]) => `<button type="button" data-an-op="${k}">${l}</button>`).join('')}</div>
+      <div class="kl-chips" id="anPer" role="group" aria-label="Periodo">${Object.entries(ANS_PER).map(([k, l]) => `<button type="button" data-an-per="${k}">${l}</button>`).join('')}</div></div>
+    <div class="kl-cab"><h2>📏 ANS Reckitt</h2><span class="kl-sub" id="anSub"></span></div>
+    <div id="anCuerpo"></div>
+  </div></section>`);
+  $('#btnANS').onclick = abrirANS; $('#anVolver').onclick = () => { if (ANS.det) { ANS.det = null; pintarANS(); } else salirANS(); };
+  // revisión 10-dic: en fase de captura, antes de que viaje.js cierre la ventana del viaje con el mismo Escape (si no, también se perdía
+  // la lista que se estaba revisando). Con una ventana abierta encima, ese Escape es de ella
+  document.addEventListener('keydown', e => { if (e.key !== 'Escape' || $('#v-ans').classList.contains('hidden') || document.querySelector('.ov.open, .mas-fondo.open')) return;
+    if (ANS.det) { ANS.det = null; pintarANS(); } else salirANS(); }, true);
+  // el botón «atrás» del celular cierra la pantalla en vez de salir del tablero (como 📊 Indicadores, #indicadores-nuevo)
+  window.addEventListener('popstate', () => { if (location.hash !== '#ans' && !$('#v-ans').classList.contains('hidden')) cerrarANS(); });
+  if (location.hash === '#ans') history.replaceState(null, '', location.pathname + location.search);
+  // las pestañas de abajo (celular) y el ☰ Más llevan a otra vista: la pantalla ANS se cierra para que esa vista se vea
+  document.addEventListener('click', e => { if (!$('#v-ans').classList.contains('hidden') && e.target.closest && e.target.closest('#tabbar button, .mas-fila')) salirANS(); }, true);
+  $('#v-ans').addEventListener('click', e => {
+    const op = e.target.closest('[data-an-op]'), per = e.target.closest('[data-an-per]'), det = e.target.closest('[data-an-det]'), ab = e.target.closest('[data-an-abrir]');
+    if (ab) return abrir(ab.dataset.anAbrir);
+    if (op) { ANS.op = op.dataset.anOp; ANS.det = null; } else if (per) ANS.per = per.dataset.anPer;
+    else if (det) { ANS.det = det.dataset.anDet; $('#v-ans').scrollTop = 0; }
+    else if (e.target.closest('[data-an-cerrar-det]')) ANS.det = null;
+    else return;
+    pintarANS();
+  });
+}
+// solo el equipo (se llama al cargar los datos: datos.js, junto a etiquetaKL)
+function etiquetaANS(){ $('#btnANS')?.classList.toggle('hidden', !!window.MODO_CLIENTE); }
+// revisión 10-dic: al cerrar, el fondo vuelve a moverse solo si no queda otra pantalla completa abierta (Indicadores, KPIs, LogxIA…)
+function cerrarANS(){ $('#v-ans')?.classList.add('hidden'); ANS.det = null;
+  if (![...document.querySelectorAll('.kl-capa, .lv-capa, #v-kpis, #v-kc, #v-logxia')].some(x => x.id !== 'v-ans' && !x.classList.contains('hidden'))) document.body.classList.remove('lv-abierta'); }
+function salirANS(){ if (location.hash === '#ans') history.back(); else cerrarANS(); }
+function abrirANS(){ if (window.MODO_CLIENTE) return; ANS.det = null; $('#v-ans').classList.remove('hidden'); document.body.classList.add('lv-abierta'); $('#v-ans').scrollTop = 0;
+  try { if (location.hash !== '#ans') history.pushState(null, '', '#ans'); } catch (e) {}   // sin dirección propia (p. ej. una copia de prueba) no hay historial: se pinta igual
+  pintarANS(); }
+// el tablero se volvió a pintar (llegaron datos nuevos): si la pantalla está abierta, se pinta con ellos (inicio.js render)
+function refrescarANS(){ if ($('#v-ans') && !$('#v-ans').classList.contains('hidden')) pintarANS(); }
+
+const ansColor = (p, meta) => p == null ? 'an-gris' : p >= (meta || ANS_META) ? 'an-ok' : p >= 90 ? 'an-med' : 'an-mal';
+function ansDatos(){ return {C: ansCumplimiento(viajes), P: ansDiasPerdidos(viajes), T: ansTiempos(viajes)}; }
+function pintarANS(){
+  if (!$('#anCuerpo')) return;
+  $('#anOp').querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.anOp === ANS.op));
+  $('#anPer').querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.anPer === ANS.per));
+  const [a, b] = ansRango(), D = ansDatos();
+  $('#anSub').textContent = `${fd(a)} → ${fd(b)} · meta ${ANS_META} % · solo pasos ya hechos · actualizado ${new Date().toLocaleTimeString('es-CO', {hour: '2-digit', minute: '2-digit', hour12: false})}`;
+  $('#anVolver').textContent = ANS.det ? '← Volver a la pantalla ANS' : '← Volver al tablero';
+  $('#anCuerpo').innerHTML = ANS.det ? htmlDetalleANS(D, ANS.det) : htmlBloque1ANS(D.C) + htmlBloque2ANS(D.P) + htmlBloque3ANS(D.T);
+}
+function htmlBloque1ANS(C){
+  const quien = m => [['Reckitt', 'cliente'], ['Terceros', 'terceros'], ['Entrapetrol', 'ETP'], ['Sin causa', 'sin causa'], ['Sin historial', 'sin registro'], ['Corrección', 'corrección']]
+    .filter(([k]) => m[k]).map(([k, l]) => `${l} ${m[k]}`).join(' · ');
+  return `<div class="an-blq"><h3>Cumplimiento del ANS: lo que responde ETP</h3>
+    <p class="an-nota">Solo pasos ya hechos; lo programado a futuro no cuenta. Si el cliente o un tercero movió la fecha, se mide contra la fecha nueva. Debajo, quién movió las fechas (no es falla). Clic en una cifra: sus viajes.</p>
+    <div class="an-cifras">${C.map(m => { const p = ansPct(m.ok, m.n);   // el color con la proporción sin redondear (97,5 % no es 98 %)
+      return `<button type="button" class="an-c" data-an-det="c:${m.k}"><span class="l">${esc(m.t)}${m.s ? ` · ${esc(m.s)}` : ''}</span><b class="${ansColor(m.n ? m.ok / m.n * 100 : null)}">${p == null ? '—' : p + ' %'}</b>
+        <small>${m.n ? `${m.ok} de ${m.n}` : 'sin pasos hechos en el periodo'}${m.aclarar ? ` · ${m.aclarar} por aclarar` : ''}</small>${quien(m.mov) ? `<small>movió: ${esc(quien(m.mov))}</small>` : ''}</button>`; }).join('')}
+      <div class="an-c" style="cursor:default"><span class="l">Rechazos documentales · vehículo confirmado la víspera</span><b class="an-gris" style="font-size:15px">No se registran aún</b></div></div></div>`;
+}
+function htmlBloque2ANS(P){
+  if (!P.length) return `<div class="an-blq"><h3>¿Dónde se pierden los días?</h3><div class="kl-vacio">Sin días perdidos en el periodo.</div></div>`;
+  const max = Math.max(1, ...P.map(c => c.dias)), tot = P.reduce((s, c) => s + c.dias, 0), porR = {};
+  P.forEach(c => { porR[c.r] = (porR[c.r] || 0) + c.dias; });
+  const ley = [['Reckitt', 'Reckitt'], ['Terceros', 'Terceros'], ['Entrapetrol', 'ETP'], ['aclarar', 'Por aclarar']].filter(([k]) => porR[k])
+    .map(([k, l]) => `<span class="an-ley"><i class="an-r-${k}"></i>${l} ${porR[k]} d</span>`).join('');
+  return `<div class="an-blq"><h3>¿Dónde se pierden los días?</h3>
+    <p class="an-nota">${tot} días de atraso en el periodo, por causa.${ley} Adelantar una fecha no cuenta. Clic en una barra: sus viajes con la evidencia.</p>
+    ${P.map(c => `<button type="button" class="an-b" data-an-det="p:${c.k}"><span>${esc(c.t)}</span><span class="p"><i class="an-r-${c.r}" style="width:${Math.max(3, c.dias / max * 100)}%"></i></span>
+      <b>${ansPl(c.viajes, 'viaje')} · ${c.dias} d${c.sigue ? ` <span class="an-tag mal">${c.sigue} allí hoy</span>` : ''}</b></button>`).join('')}</div>`;
+}
+function htmlBloque3ANS(T){
+  if (!T.length) return `<div class="an-blq"><h3>Tiempos por etapa</h3><div class="kl-vacio">Sin viajes en el periodo.</div></div>`;
+  const val = e => e.med == null ? 'sin dato' : e.usaGps ? ansHoras(e.med) : ansDias(e.med);
+  return `<div class="an-blq"><h3>Tiempos por etapa</h3>
+    <p class="an-nota">Mediana de los viajes del periodo. <span class="an-tag ok">GPS</span> en horas donde el GPS lo registró; si no, días con las fechas del tablero. En rojo lo que pasa la meta. Clic en una etapa: sus viajes.</p>
+    ${T.map(r => `<div class="an-ruta">${esc(r.ruta)} <span class="an-tag">${ansPl(r.n, 'viaje')}</span></div>
+      <div class="an-linea">${r.et.map(e => `<button type="button" class="an-st ${e.med == null ? 'an-sin' : e.fuera ? 'an-fuera' : e.usaGps ? 'an-gps' : 'an-fec'}" data-an-det="t:${encodeURIComponent(r.ruta)}:${e.k}">${esc(e.t)}<b>${val(e)}</b>
+        <small>${e.med == null ? (e.gps && !e.f ? 'sin GPS' : 'sin fechas') : `${ansPl(e.nMed, 'viaje')}${e.usaGps ? ' · GPS' : ''}${e.meta != null ? ` · meta ${e.meta}` : ''}`}</small></button>`).join('')}</div>`).join('')}
+    <p class="an-nota" style="margin-top:10px">El GPS solo registra con el enlace de Satrack activo. Las bodegas de Bogotá AGV y Solistica todavía no tienen punto en el mapa.</p></div>`;
+}
+// detalle de un número: sus viajes con la evidencia y «Abrir el viaje»
+function htmlDetalleANS(D, clave){
+  const [tipo, a, b] = clave.split(':');
+  let titulo = '', como = '', items = [];
+  if (tipo === 'c') { const m = D.C.find(x => x.k === a); if (!m) return ansDetVacio();
+    titulo = `${m.t}: ${m.n ? ansPct(m.ok, m.n) + ' %' : '—'} (${m.ok} de ${m.n})`;
+    como = m.tipo === 'dev' ? 'Importaciones con el vacío devuelto en el periodo (devolución confirmada o con tirilla): a tiempo si se devolvió dentro del plazo de la ciudad de devolución.'
+      : m.tipo === 'fac' ? `Viajes facturados en el periodo: a tiempo si la factura salió en ${ANS_FACT_DIAS} días o menos desde que terminó el transporte (días calendario).`
+      : 'Pasos hechos en el periodo. A tiempo = hecho en la fecha original, o en la nueva si la movió el cliente o un tercero. Lo movido por ETP o sin causa se mide contra la original.';
+    items = m.items.slice().sort((x, y) => x.ok - y.ok).map(x => ({...x, tag: x.ok ? ['a tiempo', 'ok'] : [x.aclarar ? 'tarde · por aclarar' : 'tarde', 'mal']})); }
+  else if (tipo === 'p') { const c = D.P.find(x => x.k === a); if (!c) return ansDetVacio();
+    titulo = `${c.t}: ${ansPl(c.viajes, 'viaje')} · ${c.dias} días`;
+    como = {bodegajes: `Importaciones: días desde que los documentos están listos hasta el retiro en puerto, por encima de ${ANS_DOC_RETIRO}, menos lo que ya explica un cambio de la fecha de retiro de otra causa (ese va en su causa). Antes de que haya fecha de retiro esta espera no queda en ningún cambio de fecha; la evidencia son los correos y novedades de bodegajes, revalidación o ARIM.`,
+      patioAlterno: 'Subviajes: el contenedor se bajó en un patio alterno porque el destino no recibía (motivo «Instrucción del cliente»). Días desde que se bajó hasta el urbano, o hasta hoy si sigue allí.',
+      esperaDescargue: 'Importaciones: días del retiro en puerto a la entrega en bodega, menos los días normales de camino de la ruta (Buenaventura → Cali 1, Buenaventura → otro 2, Cartagena 3) y menos lo que ya explica un cambio de la fecha de entrega (ese va en su causa). Es un estimado; con GPS en la bodega se ve el tiempo real.',
+      aclarar: 'Fechas que se corrieron sin causa registrada. No se cuentan como falla de ETP ni de nadie hasta aclararlas.'}[c.k]
+      || 'Cambios de fecha que atrasaron el paso, con este motivo (el registrado o, en los anteriores al 10-dic, el que dice su detalle). Por viaje cuenta el paso que más corrió.';
+    items = c.items; }
+  else if (tipo === 't') { const r = D.T.find(x => x.ruta === decodeURIComponent(a)), e = r && r.et.find(x => x.k === b);   // por el nombre de la ruta: el orden cambia con el periodo if (!e) return ansDetVacio();
+    titulo = `${r.ruta} · ${e.t}: ${e.med == null ? 'sin dato' : e.usaGps ? ansHoras(e.med) : ansDias(e.med)}`;
+    como = e.usaGps ? 'Mediana de lo que registró el GPS (llegada y salida de cada lugar, leídas cada 10 minutos). Los viajes sin GPS salen con sus fechas.' : 'Mediana de los días entre las fechas del tablero.';
+    items = e.items.slice().sort((x, y) => (y.min ?? (y.dias ?? 0) * 1440) - (x.min ?? (x.dias ?? 0) * 1440)).map(x => ({...x, ev: []})); }
+  return `<div class="an-blq"><h3>${esc(titulo)}</h3><p class="an-nota">${esc(como)}</p>
+    ${items.length ? items.map(x => `<div class="an-it"><div class="t"><b>${esc(x.v.id)}</b> · ${esc(kcRef(x.v))}${x.dias != null && tipo === 'p' ? ` · <b>${ansPl(x.dias, 'día')}</b>` : ''}${x.tag ? ` <span class="an-tag ${x.tag[1]}">${esc(x.tag[0])}</span>` : ''}
+      <div class="an-nota" style="margin:2px 0 0">${esc(x.txt || '')}</div></div>
+      <button type="button" class="btn" data-an-abrir="${esc(x.abrir || x.v.id)}">Abrir el viaje</button>
+      ${x.ev && x.ev.length ? `<div class="ev">${esc(x.ev.slice(0, 6).join('\n'))}</div>` : ''}</div>`).join('') : '<div class="kl-vacio">Sin viajes.</div>'}
+    <p style="margin-top:12px"><button type="button" class="btn" data-an-cerrar-det="1">← Volver a la pantalla ANS</button></p></div>`;
+}
+const ansDetVacio = () => `<div class="an-blq"><div class="kl-vacio">Ese número ya no está en el periodo elegido.</div><button type="button" class="btn" data-an-cerrar-det="1">← Volver a la pantalla ANS</button></div>`;
+if (typeof document !== 'undefined' && document.getElementById('btnCsv')) montarANS();
 /* ---------- navegación y eventos ---------- */
 $('#nav').onclick = e => { const b=e.target.closest('button'); if(!b) return;
   document.querySelectorAll('#nav button').forEach(x=>x.classList.toggle('on', x===b));
@@ -11935,7 +12373,7 @@ async function confirmarChat(btn){
   if (mov.length) {
     causaSel = caja.querySelector('.ca-box') ? leerCausa(caja.querySelector('.ca-box')) : {error: 'Elija la causa del cambio de fecha'};
     if (causaSel.error) return toast(causaSel.error);
-    ch = conCausa(v, ch, mov, causaSel.causa, causaSel.detalle, usuario, '', '', causaSel.respaldo);
+    ch = conCausa(v, ch, mov, causaSel.causa, causaSel.detalle, usuario, '', '', causaSel.respaldo, causaSel.motivo);
   }
   // 9-dic (revisión, semana 2, F4): la línea de reprogramación se suma en la base a la que haya, no reemplaza la celda (datos.js paraEnviar)
   const agregar = sacarAgregar(ch);
@@ -13251,7 +13689,7 @@ if ($('#tbl')) new MutationObserver(anotarTabla).observe($('#tbl'), {childList: 
 // Capa: pantalla. render() repinta todas las vistas; carga los datos (datos.js), pide "Ingresar como" al equipo (base.js) y atiende
 // los enlaces de los correos (?viaje=, ?vista=, ?area=, ?usuario=). Se carga de último.
 function render(){ pintarSugerencias(); pintarPreguntas(); renderGbar(); renderBandeja(); renderLean(); renderTrafico(); renderErrores(); renderAcciones(); renderKpis(); renderChartDias(); renderChartEstados(); renderChartPais(); renderChartMix(); renderAlertas(); renderProximos(); renderFeed(); renderChips(); renderTabla(); renderMotonaves();
-  if (typeof refrescarResCli === 'function') refrescarResCli(); }   // 📨 Resumen al cliente abierto: sus filtros son los mismos (resumen-cliente.js)
+  if (typeof refrescarResCli === 'function') refrescarResCli(); if (typeof refrescarANS === 'function') refrescarANS(); }   // 📨 Resumen al cliente abierto: sus filtros son los mismos (resumen-cliente.js)
 // pantalla de acceso cuando la página trae los datos de la hoja con clave
 const sinAlmacenamiento = () => { try { localStorage.setItem('rkt-t', '1'); localStorage.removeItem('rkt-t'); return false; } catch(e) { return true; } };
 function pedirClave(errada){
