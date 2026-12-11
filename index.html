@@ -805,6 +805,34 @@ body.lv-abierta{overflow:hidden}
 .an-cs-it > div > b{font-weight:600}.an-cs-it .an-nota{margin:2px 0 0}
 .an-acl-f select{width:100%;box-sizing:border-box;font:inherit;font-size:13px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--surface);color:inherit}
 @media (max-width:700px){.an-cs-it{grid-template-columns:1fr}}
+/* «Los 63 puntos del ANS» (ans-puntos.js, 11-dic): --pt = el color del estado */
+.an-pt-mal{--pt:var(--bad)}.an-pt-ok{--pt:var(--ok)}.an-pt-parte{--pt:var(--warn)}.an-pt-cero{--pt:color-mix(in srgb,var(--ok) 42%,var(--surface))}
+.an-pt-vacio{--pt:var(--border)}.an-pt-no{--pt:color-mix(in srgb,var(--muted) 50%,var(--surface))}
+.an-pt-res{display:flex;gap:3px;margin-top:4px}
+.an-pt-res button{flex:1 1 0;min-width:88px;border:0;background:none;padding:0;font:inherit;color:inherit;text-align:left;cursor:pointer}
+.an-pt-res i{display:block;height:32px;border-radius:5px;background:var(--pt)}.an-pt-res button:hover i{filter:brightness(1.08)}
+.an-pt-res b{display:block;font-size:25px;font-weight:600;line-height:1.1;margin-top:8px;font-variant-numeric:tabular-nums}
+.an-pt-res span{display:block;font-size:12.5px;color:var(--muted);padding-right:6px}
+.an-pt-res.f button[aria-pressed=false] i{opacity:.3}
+.an-pt-res button[aria-pressed=true] span{color:var(--text);font-weight:600;text-decoration:underline;text-underline-offset:3px}
+.an-pt-her{display:flex;flex-wrap:wrap;gap:8px;align-items:center}div.an-pt-her{margin-top:14px}
+.an-pt-her input{flex:1 1 240px;max-width:380px;font:inherit;padding:8px 11px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:inherit}
+.an-pt-t{margin-top:20px}
+.an-pt-th{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;padding-bottom:7px;border-bottom:2px solid var(--text)}.an-pt-th h4{margin:0;font-size:15px;font-weight:600}
+.an-pt-mini{display:flex;gap:2px;margin-left:auto}.an-pt-mini i{width:12px;height:12px;border-radius:3px;background:var(--pt)}
+.an-pt-ps{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-auto-flow:dense;column-gap:28px}
+.an-pt{display:grid;grid-template-columns:12px minmax(0,1fr) auto;gap:0 10px;align-items:baseline;align-content:start;width:100%;border:0;border-bottom:1px solid var(--border);background:none;padding:9px 4px;font:inherit;color:inherit;text-align:left;cursor:pointer}
+.an-pt:hover,.an-pt[aria-expanded=true]{background:var(--surface-2)}
+.an-pt i{width:12px;height:12px;border-radius:3px;background:var(--pt);align-self:start;margin-top:4px}
+.an-pt em{font-style:normal;font-weight:600;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--muted)}
+.an-pt.an-pt-mal em{color:color-mix(in srgb,var(--bad) 65%,var(--text))}.an-pt.an-pt-ok em{color:color-mix(in srgb,var(--ok) 65%,var(--text))}.an-pt.an-pt-parte em{color:color-mix(in srgb,var(--warn) 55%,var(--text))}
+.an-pt.an-pt-cero em,.an-pt.an-pt-no em,.an-pt.an-pt-vacio em{font-weight:400}
+.an-pt small{grid-column:2/-1;font-size:12.5px;color:var(--muted);overflow-wrap:anywhere}
+.an-pt-det{grid-column:1/-1;background:var(--surface-2);border-radius:0 0 10px 10px;padding:12px 16px 14px;margin-bottom:10px}
+.an-pt-det h5{margin:10px 0 2px;font-size:13px;font-weight:600}.an-pt-det h5:first-child{margin-top:0}
+.an-pt-det p{margin:0;font-size:13.5px;max-width:95ch}.an-pt-det q{quotes:'«' '»';font-style:italic}.an-pt-det p b{font-weight:600}
+.an-pt-bts{justify-content:flex-start;margin-top:12px}.an-pt-det .an-cs-l{background:var(--surface)}
+@media (max-width:700px){.an-pt-ps{grid-template-columns:minmax(0,1fr)}.an-pt-res{display:grid;grid-template-columns:1fr 1fr;gap:12px}.an-pt-res i{height:12px}.an-pt,.an-pt-her input,.an-pt-her .btn,.an-pt-bts .btn{min-height:44px}.an-pt-her input{font-size:16px}}
 /* ⚖️ ANS conjunto (ans2.js, 11-dic): la versión 2 del ANS, lo de cada parte, con los días movibles en vivo */
 .a2-card{background:var(--surface-2);border-radius:10px;padding:12px 14px;margin-bottom:10px}
 .a2-cab{display:flex;justify-content:space-between;gap:10px 14px;align-items:flex-start;flex-wrap:wrap}
@@ -10561,7 +10589,7 @@ montarDevolucion();
 // Al recargar guarda la vista, el modo, los filtros y el punto de la página (sessionStorage rkt-estado) e inicio.js los devuelve:
 // se ve igual que antes. La dirección nueva (?v=<nueva>) evita la copia guardada del navegador y de GitHub Pages. La sesión
 // "Ingresar como" se conserva. En la copia local sin publicar (app/index.html) no hace nada.
-const VERSION_TABLERO = '755936168a';
+const VERSION_TABLERO = 'c08694e9d4';
 const REVISAR_VERSION_MIN = 5;
 const ocupado = () => !!document.querySelector('.ov.open, #chat.open') || !!($('#mNCambios') && $('#mNCambios').textContent);
 // lo que se ve ahora (vista, modo, filtros, punto de la página), para dejarlo igual después de recargar (inicio.js restaurarEstado)
@@ -11990,7 +12018,8 @@ montarKL();
  *  - Nada de esto cambia los otros indicadores ni lo que ve otra área.
  * Prefijo CSS: an-. */
 const ANS = {op: '', per: 'todo', det: null, volver: null, irFoco: false, acl: null,   // acl: el formulario «Aclarar la causa» abierto (11-dic)
-  caso: null, casoAcl: null, casosVer: false};   // 11-dic (ANS versión 2): «＋ Anotar un caso», «Aclarar» un caso y ver los aclarados
+  caso: null, casoAcl: null, casosVer: false,   // 11-dic (ANS versión 2): «＋ Anotar un caso», «Aclarar» un caso y ver los aclarados
+  pf: '', pq: '', pk: '', ptVolver: false};   // 11-dic: «Los 63 puntos del ANS» (ans-puntos.js): estado elegido, búsqueda, punto abierto y si se salió desde él
 // volver: el detalle al que regresa «Volver» (11-dic: del número al ANS)
 const ANS_PER = {mes: 'Este mes', ant: 'Mes anterior', todo: 'Desde el inicio'};
 const ANS_OPS = [['', 'Todas'], ['EXPO', 'EXPO'], ['IMPO', 'IMPO'], ['NACIONAL', 'Nacional']];   // los chips de operación (también ⚖️ ANS conjunto, ans2.js)
@@ -12584,7 +12613,7 @@ function montarANS(){
   // revisión 10-dic: en fase de captura, antes de que viaje.js cierre la ventana del viaje con el mismo Escape (si no, también se perdía
   // la lista que se estaba revisando). Con una ventana abierta encima, ese Escape es de ella
   document.addEventListener('keydown', e => { if (e.key !== 'Escape' || $('#v-ans').classList.contains('hidden') || document.querySelector('.ov.open, .mas-fondo.open')) return;
-    if (!ansEscapeFormulario() && !ansAtras()) salirANS(); }, true);
+    if (!ansEscapeFormulario() && !ansEscapePuntos() && !ansAtras()) salirANS(); }, true);
   // el botón «atrás» del celular cierra la pantalla en vez de salir del tablero (como 📊 Indicadores, #indicadores-nuevo)
   window.addEventListener('popstate', () => { if (location.hash !== '#ans' && !$('#v-ans').classList.contains('hidden')) cerrarANS(); });
   if (location.hash === '#ans') history.replaceState(null, '', location.pathname + location.search);
@@ -12594,6 +12623,7 @@ function montarANS(){
     const op = e.target.closest('[data-an-op]'), per = e.target.closest('[data-an-per]'), det = e.target.closest('[data-an-det]'), ab = e.target.closest('[data-an-abrir]'), ir = e.target.closest('[data-an-ir]');
     if (ab) return abrir(ab.dataset.anAbrir);
     if (ansClicCaso(e)) return;   // 11-dic (ANS versión 2): anotar y aclarar casos
+    if (ansClicPunto(e)) return;   // 11-dic: «Los 63 puntos del ANS» (ans-puntos.js)
     // 11-dic: «Aclarar la causa» y su formulario (ansGuardarAclaracion)
     const acl = e.target.closest('[data-an-aclarar]'), ac = e.target.closest('[data-an-acl-causa]'), am = e.target.closest('[data-an-acl-mot]');
     if (acl) { if (acl.disabled) return; const x = acl.dataset.anAclarar, [vid, hito] = x.split('|'), v = viajePorId(vid), pedida = acl.dataset.anPedida || '', A = v && ansAclaracion(v, hito, pedida);
@@ -12613,6 +12643,7 @@ function montarANS(){
     if (op) { ANS.op = op.dataset.anOp; ANS.det = null; ANS.volver = null; } else if (per) ANS.per = per.dataset.anPer;
     else if (det) { const nuevo = det.dataset.anDet;   // del ANS a un número: «Volver» regresa a esa cláusula del ANS
       const fila = det.closest('.an-cl[id]');
+      if (!ANS.det) ANS.ptVolver = !!det.closest('.an-pt-det');   // 11-dic: «Volver» regresa al punto del ANS desde el que se salió
       ANS.volver = /^a:/.test(ANS.det || '') && !/^a:/.test(nuevo) ? (fila ? 'a:' + fila.id.slice(6) : ANS.det) : null; ANS.det = nuevo; ANS.irFoco = true; $('#v-ans').scrollTop = 0; }
     else if (ir) { ANS.det = null; ANS.volver = null; pintarANS(); document.getElementById(ir.dataset.anIr)?.scrollIntoView({block: 'start'}); return; }
     else if (e.target.closest('[data-an-cerrar-det]')) { if (ansAtras()) return; }
@@ -12620,7 +12651,7 @@ function montarANS(){
     pintarANS();
   });
   // lo escrito en el formulario de aclarar se guarda al teclear: elegir la causa repinta la pantalla
-  $('#v-ans').addEventListener('input', e => { ansEscribeCaso(e); if (!ANS.acl) return; if (e.target.id === 'anAclCom') ANS.acl.com = e.target.value; else if (e.target.id === 'anAclResp') ANS.acl.resp = e.target.value; });
+  $('#v-ans').addEventListener('input', e => { ansEscribeCaso(e); ansBuscaPunto(e); if (!ANS.acl) return; if (e.target.id === 'anAclCom') ANS.acl.com = e.target.value; else if (e.target.id === 'anAclResp') ANS.acl.resp = e.target.value; });
   $('#v-ans').addEventListener('change', ansEscribeCaso);   // la lista de partes del ANS y la fecha (por si el navegador no avisa con «input»)
 }
 // revisión 11-dic: Escape con un formulario abierto («Aclarar la causa», anotar o aclarar un caso) ya no cierra la pantalla (lo escrito se
@@ -12657,7 +12688,7 @@ function cerrarANS(){ $('#v-ans')?.classList.add('hidden'); ANS.det = null; ANS.
 function ansSoltarFondo(id){
   if (![...document.querySelectorAll('.kl-capa, .lv-capa, #v-kpis, #v-kc, #v-logxia')].some(x => x.id !== id && !x.classList.contains('hidden'))) document.body.classList.remove('lv-abierta'); }
 function salirANS(){ if (location.hash === '#ans') history.back(); else cerrarANS(); }
-function abrirANS(){ if (window.MODO_CLIENTE) return; ANS.det = null; ANS.volver = null; ANS.acl = null; ANS.caso = null; ANS.casoAcl = null; $('#v-ans').classList.remove('hidden'); document.body.classList.add('lv-abierta'); $('#v-ans').scrollTop = 0;
+function abrirANS(){ if (window.MODO_CLIENTE) return; ANS.pf = ''; ANS.pq = ''; ANS.pk = ''; ANS.ptVolver = false; ANS.det = null; ANS.volver = null; ANS.acl = null; ANS.caso = null; ANS.casoAcl = null; $('#v-ans').classList.remove('hidden'); document.body.classList.add('lv-abierta'); $('#v-ans').scrollTop = 0;
   try { if (location.hash !== '#ans') history.pushState(null, '', '#ans'); } catch (e) {}   // sin dirección propia (p. ej. una copia de prueba) no hay historial: se pinta igual
   pintarANS(); }
 // el tablero se volvió a pintar (llegaron datos nuevos): si la pantalla está abierta, se pinta con ellos (inicio.js render)
@@ -12674,15 +12705,18 @@ function pintarANS(){
   $('#anVolver').textContent = ANS.volver ? '← Volver al ANS' : ANS.det ? '← Volver a la pantalla ANS' : '← Volver al tablero';
   // revisión 11-dic: un repintado (datos nuevos, GPS, cada 5 min) mientras se escribe en «Aclarar la causa» no quita el cursor
   // (11-dic: también en los formularios de casos)
-  const act = document.activeElement, idF = act && /^an(Acl|Caso|CAcl)/.test(act.id || '') ? act.id : '', sel = idF ? [act.selectionStart, act.selectionEnd] : null;
+  const act = document.activeElement, idF = act && /^an(Acl|Caso|CAcl|PtQ|Pt-|Pf-)/.test(act.id || '') ? act.id : '', sel = idF ? [act.selectionStart, act.selectionEnd] : null;
   ANS_D_PINTANDO = D;
-  try { $('#anCuerpo').innerHTML = ANS.det ? htmlDetalleANS(D, ANS.det) : htmlBloque1ANS(D.C) + htmlCasosANS() + htmlEtapasANS(D.E) + htmlBloque2ANS(D.P) + htmlBloque3ANS(D.T); } finally { ANS_D_PINTANDO = null; }
-  if (idF) { const n = document.getElementById(idF); if (n) { n.focus(); try { n.setSelectionRange(sel[0], sel[1]); } catch (e) {} } }
+  try { $('#anCuerpo').innerHTML = ANS.det ? htmlDetalleANS(D, ANS.det) : htmlPuntosANS(D) + htmlBloque1ANS(D.C) + htmlCasosANS() + htmlEtapasANS(D.E) + htmlBloque2ANS(D.P) + htmlBloque3ANS(D.T); } finally { ANS_D_PINTANDO = null; }
+  if (idF) { const n = document.getElementById(idF); if (n) { n.focus({preventScroll: true}); try { n.setSelectionRange(sel[0], sel[1]); } catch (e) {} } }
   // revisión 11-dic: desde «Por qué no es 100 %» de la tarjeta, la pantalla baja hasta el formulario abierto
   if (ANS.irAcl) { ANS.irAcl = false; document.querySelector('#v-ans .an-it-acl')?.scrollIntoView({block: 'center'}); }
   const foco = ANS.irFoco && /^a:./.test(ANS.det || '') && document.getElementById('an-cl-' + ANS.det.slice(2));   // la cláusula desde la que se llegó, solo al llegar
+  const punto = ANS.irFoco && !ANS.det && ANS.ptVolver && ANS.pk && document.getElementById('anPt-' + ANS.pk);   // de vuelta al punto del ANS abierto
+  if (!ANS.det) ANS.ptVolver = false;
   ANS.irFoco = false;
   if (foco && foco.scrollIntoView) foco.scrollIntoView({block: 'center'});
+  if (punto) punto.scrollIntoView({block: 'center'});
 }
 // la parte del ANS que mide una tarjeta, en una línea (11-dic)
 const ansCortoDe = ref => { const c = ansClausulasDe(ref).find(x => x.corto); return c ? `<small class="an-ref">📄 ANS · ${esc(c.sec)}: ${esc(c.corto)}</small>` : ''; };
@@ -13087,6 +13121,178 @@ async function ansAclararCaso(btn){
   pintarANS();
 }
 if (typeof document !== 'undefined' && document.getElementById('btnCsv')) montarANS();
+/* ---------- ans-puntos.js · «Los 63 puntos del ANS» en 📏 ANS Reckitt (11-dic-2026) ----------
+ * Capa: pantalla (con sus cálculos, como ans.js). Solo para el equipo; solo informa (los casos se anotan con los formularios de ans.js).
+ * Pedido del usuario: «no veo todos los puntos del ANS donde estan?» (estaban detrás de «📄 El ANS que envió Reckitt»). Maqueta aprobada
+ * (app/maquetas/ans-63-puntos.html, «Sí, constrúyela»): lo primero de la pantalla, todos a la vista en 8 temas, cada uno con su estado.
+ * Los puntos son las cláusulas de ans.js (ANS_CLAUSULAS) y sus números, los de la misma pantalla (ansDatos): aquí no se mide nada nuevo.
+ * Estado de un punto:
+ *  - mal: su % es menor que la meta, tiene casos en contra de ETP (por aclarar o de ETP) o se perdieron días por una falla de ETP que lo mide.
+ *  - ok: su % llega a la meta. Si lo miden dos números, vale el más bajo. La meta de 98 % es del ANS solo en sus indicadores («nuestra» en lo demás).
+ *  - parte: hay un dato, pero no alcanza para decir si se cumple (las cláusulas «en parte» de ans.js nunca salen «se cumple»).
+ *  - cero: se lleva con casos y no hay ninguno en contra (no prueba que se cumpla: nadie ha anotado una falla).
+ *  - vacio: no hay nada que medir en el periodo o en la operación elegida (sin viajes, sin pasos vencidos o sin facturas).   - no: todavía no se mide; dice qué haría falta.
+ * Prefijo CSS: an-pt. */
+const ANS_PUNTO_EST = {mal: 'No se cumple', ok: 'Se cumple', parte: 'Se mide en parte', cero: 'Sin casos en contra', vacio: 'Nada que medir', no: 'Aún no se mide'};
+const ANS_TEMAS = [
+  ['Entregas a tiempo', ['posicion', 'colocacion', 'puerto', 'destino', 'plazoDev', 'devolucion', 'transito']],
+  ['Citas, patios y puertos', ['citas', 'retiroVacio', 'retiroPuerto', 'citasDevolucion', 'patios', 'infoIngresoPuerto', 'registroPuertos', 'registroPatios']],
+  ['Conductores y seguridad', ['operarSeguro', 'epp', 'presentacion', 'rutasVelocidad', 'normasSitioPeatonal', 'areasRestringidas', 'protocoloPlanta', 'puertasAseguradas', 'prohibicionesMuelle', 'dhlPorterias']],
+  ['Vehículo y contenedor', ['pitoLucesExtintor', 'varado', 'docsVehiculo', 'sinCarrozado', 'posicionPlanchon', 'vacioOptimo', 'percarbonatoCarpa', 'peligrosos']],
+  ['Horarios y programación', ['horario', 'llegadaPrimeraHora', 'llegadaPrimeraHoraSuelta', 'capacidad', 'confirmar', 'programacion', 'sobrecapacidad', 'confirmarVehiculoImpo', 'urgencias']],
+  ['Documentos', ['docsFisicosImpo', 'docsPorteriaExpo', 'docsAcordes', 'ordenCargue', 'rechazos', 'verificarBookings', 'comodatos']],
+  ['Carga y almacenamiento', ['almacen', 'sitiosAutorizados', 'sinITR', 'novedadIntegridad', 'descargueGranel', 'consolidados']],
+  ['Facturación e informes', ['factura', 'sobrecostosAprobados', 'rndc', 'informe', 'costo', 'viajesUN', 'kilos', 'trazabilidadCorreo']]];
+// nombre corto de las cláusulas que no lo traen en ans.js (t)
+const ANS_PUNTO_T = {horario: 'Llegar a la hora de cada bodega', capacidad: 'Cuántos contenedores recibe o llena cada sitio por día', confirmarVehiculoImpo: 'Confirmar el vehículo del retiro un día antes (IMPO)',
+  confirmar: 'Confirmar el vehículo un día antes (EXPO)', peligrosos: 'Carga peligrosa según el Decreto 1079', registroPuertos: 'Estar registrados en los puertos', registroPatios: 'Estar registrados en los patios',
+  sobrecostosAprobados: 'Sobrecostos aprobados antes por Reckitt', citas: 'Tramitar las citas con tiempo', patios: 'Estar en contacto con los patios', programacion: 'Confirmar la programación con 2 días hábiles',
+  verificarBookings: 'Verificar los documentos del booking', retiroVacio: 'Conseguir la cita y retirar el vacío', retiroPuerto: 'Retirar del puerto a tiempo', posicion: 'Contenedor en la bodega el día pedido',
+  citasDevolucion: 'Conseguir la cita para devolver el vacío', comodatos: 'Enviar los comodatos', infoIngresoPuerto: 'Informar los ingresos a puerto', plazoDev: 'Devolver el vacío en 1, 2 o 3 días por ruta',
+  factura: 'Facturar a más tardar en 3 días', descargueGranel: 'Descargue a granel en Cali y Bogotá', consolidados: 'Despachos consolidados', trazabilidadCorreo: 'Enviar el seguimiento por correo',
+  urgencias: 'Atender las urgencias', sobrecapacidad: 'Avisar si falta capacidad', sitiosAutorizados: 'Llenar solo en los sitios autorizados', almacen: 'Almacenar solo con instrucción de Reckitt',
+  informe: 'Informe de indicadores al 5.º día hábil', viajesUN: 'Viajes por unidad de negocio', kilos: 'Kilos transportados por viaje', transito: 'Tiempo de tránsito por ruta',
+  colocacion: 'Vehículo en planta a tiempo (EXPO)', puerto: 'Entrega en puerto a tiempo (EXPO)', destino: 'Llegada a destino a tiempo (IMPO)', devolucion: 'Devolución de vacíos a tiempo',
+  costo: 'Costo del transporte del mes', rndc: 'Datos del RNDC al 5.º día hábil'};
+// lo que haría falta para medir cada «Aún no se mide» (propuesta); '' = no es una tarea de ETP
+const ANS_PUNTO_FALTA = {registroPuertos: 'guardar la fecha en que vence el registro en cada puerto', registroPatios: 'guardar la fecha en que vence el registro en cada patio', peligrosos: 'marcar en el viaje si la carga es peligrosa',
+  confirmarVehiculoImpo: 'guardar cuándo salió la orden de retiro y compararla con el día del retiro', urgencias: 'marcar en el viaje que fue una urgencia', verificarBookings: 'un visto bueno en el viaje: «booking revisado»',
+  comodatos: 'anotar la fecha en que se envió el comodato', descargueGranel: '', consolidados: '', rndc: 'anotar cada mes la fecha en que se entregó', informe: 'anotar cada mes la fecha en que se envió',
+  costo: 'sumar el valor de los viajes del mes', viajesUN: 'contar los viajes del mes por unidad de negocio', kilos: 'completar el peso, que falta en muchos viajes', trazabilidadCorreo: 'guardar qué viajes llevó cada correo'};
+// días perdidos por estas causas de ETP = el punto no se cumplió (las demás causas solo se muestran)
+const ANS_PUNTO_FALLA = {horario: ['conductor'], confirmar: ['sinVehiculo', 'errorProg'], varado: ['varado'], docsVehiculo: ['docsVehiculo']};
+// revisión: el ANS no habla de los viajes nacionales, y estos puntos son solo de exportación: no suman los días de otra operación
+const ANS_PUNTO_OP = {confirmar: 'EXPO', programacion: 'EXPO', infoIngresoPuerto: 'EXPO', sitiosAutorizados: 'EXPO'};
+const ansPtDeOp = (v, op) => v.operacion !== 'NACIONAL' && (!op || v.operacion === op);
+const ansPtDiasOp = (D, op, ...ks) => D.P.filter(x => ks.includes(x.k)).flatMap(x => x.items).filter(i => ansPtDeOp(i.v, op)).reduce((s, i) => s + i.dias, 0);
+// la facturación junta todas las operaciones en su tarjeta: aquí va sin los nacionales
+function ansPtMetrica(m){ if (!m || m.op) return m; const I = m.items.filter(x => ansPtDeOp(x.v, '')); return {...m, n: I.length, ok: I.filter(x => x.cumple).length}; }
+const ansPtDias = (D, ...ks) => ansPtDiasOp(D, '', ...ks);
+const ansPtHay = (D, op) => [...D.T, ...D.E].some(x => ansPtDeOp({operacion: x.op}, op)) || D.P.some(x => x.items.some(i => ansPtDeOp(i.v, op)));   // ¿hay viajes de esa operación en lo elegido?
+const ansPtPct = (D, k) => { const m = D.C.find(x => x.k === k); return m && m.n ? ansPct(m.ok, m.n) : null; };
+// el dato de los que se miden en parte; '' = nada que medir
+const ANS_PUNTO_DATO = {
+  transito: D => { const r = D.T.find(x => x.op !== 'NACIONAL' && x.et.some(e => e.k === 'via' && e.med != null)), e = r && r.et.find(x => x.k === 'via'); return e ? `${r.ruta}: ${e.usaGps ? ansHoras(e.med) : ansDias(e.med)} de camino (mediana)` : ''; },
+  citasDevolucion: D => { const p = ansPtPct(D, 'dev'); return p == null ? '' : `ETP cumplió su parte en el ${p} % de las devoluciones; la cita no se registra`; },
+  llegadaPrimeraHora: D => { const p = ansPtPct(D, 'dst'); return p == null ? '' : `ETP cumplió su parte en el ${p} % de las llegadas; falta la hora`; },
+  llegadaPrimeraHoraSuelta: D => ANS_PUNTO_DATO.llegadaPrimeraHora(D),
+  patios: D => `${ansDias(ansPtDias(D, 'sinCitas', 'patioNoEntrega', 'otroTerceros'))} perdidos por patio, puerto o naviera`,
+  infoIngresoPuerto: () => 'El correo con el seguimiento sale a las 12 m y 5 p. m.',
+  varado: D => `${ansDias(ansPtDias(D, 'varado'))} perdidos por vehículo varado; falta la inspección`,
+  docsVehiculo: D => `${ansDias(ansPtDias(D, 'docsVehiculo'))} perdidos por documentos; falta la lista F.07.34`,
+  horario: D => `${ansDias(ansPtDias(D, 'conductor'))} perdidos por el conductor; falta la hora`,
+  confirmar: D => `${ansDias(ansPtDiasOp(D, 'EXPO', 'sinVehiculo', 'errorProg'))} perdidos por falta de vehículo; falta la hora`,
+  sobrecapacidad: D => `${ansDias(ansPtDias(D, 'sinVehiculo'))} perdidos por falta de vehículo; falta el aviso`,
+  capacidad: D => `${ansDias(ansPtDias(D, 'noRecibe', 'esperaDescargue', 'patioAlterno'))} perdidos porque el destino no recibió (Reckitt)`,
+  programacion: D => `${ansDias(ansPtDiasOp(D, 'EXPO', 'programacion', 'noListo'))} que Reckitt movió el plan; falta cuándo confirmó ETP`,
+  almacen: D => `${ansDias(ansPtDias(D, 'patioAlterno'))} en patio alterno porque el destino no recibió (Reckitt)`,
+  sitiosAutorizados: () => 'El tablero avisa si el sitio no coincide; todavía sin %',
+  sobrecostosAprobados: () => 'Cada extracosto dice si está pendiente, aprobado o rechazado; falta saber si fue antes'};
+
+// un punto: {k, t, e: estado, v: lo que va a la derecha, s: la línea de abajo}
+function ansPunto(c, D){
+  const L = ansAceptaCasos(c) ? ansCasosDe(c.k) : [], q = ansCuentaCasos(L), fuera = ansAceptaCasos(c) ? ansPtCasosFuera(c.k, L) : 0;
+  // un caso que no se ve con lo elegido se avisa en cualquier punto que lleve casos (menos si ya sale en contra por otro caso)
+  const p = {k: c.k, c, t: c.t || ANS_PUNTO_T[c.k] || c.k}, es = (e, v, s) => ({...p, e, v, s: [s, fuera && !q.contra ? `Hay ${ansPl(fuera, 'caso')} en otro periodo u operación` : ''].filter(Boolean).join(' · ')});
+  const enLo = ANS.op ? 'en el periodo y la operación elegidos' : 'en el periodo';
+  if (q.contra) { const x = L.filter(y => ansCasoPend(y) || y.responsable === 'ETP').sort((a, b) => String(a.fechaCaso).localeCompare(String(b.fechaCaso))).pop();
+    return es('mal', !q.etp ? ansPl(q.pend, 'caso por aclarar', 'casos por aclarar') : !q.pend ? ansPl(q.etp, 'caso de ETP', 'casos de ETP') : `${q.contra} casos en contra`, x.que); }
+  if (c.e === 'no') return es('no', ANS_PUNTO_EST.no, ANS_PUNTO_FALTA[c.k] ? 'Falta: ' + ANS_PUNTO_FALTA[c.k] : 'No es una tarea de ETP');
+  if (c.e === 'casos') return es('cero', q.n ? `${ansPl(q.n, 'caso')}, no de ETP` : 'Sin casos');
+  const op = ANS_PUNTO_OP[c.k] || '', F = ANS_PUNTO_FALLA[c.k] || [], dE = ansPtDiasOp(D, op, ...F);
+  if (dE) return es('mal', `${ansDias(dE)} perdidos`, 'Por ' + D.P.filter(x => F.includes(x.k) && x.items.some(i => ansPtDeOp(i.v, op))).map(x => x.t.replace(/^ETP: /, '')).join(' y '));
+  const R = c.e === 'parcial' ? [] : c.mide.filter(r => /^[ce]:/.test(r));
+  if (R.length) { const M = R.map(r => r[0] === 'c' ? ansPtMetrica(D.C.find(x => 'c:' + x.k === r)) : D.E.flatMap(g => g.filas).find(f => ANS_REF_ETAPA[f.hito] === r)).filter(m => m && m.n).sort((a, b) => a.ok / a.n - b.ok / b.n);
+    if (!M.length) return es('vacio', 'Nada que medir', c.k === 'factura' ? `Sin facturas ${enLo}` : `Ningún paso con la fecha vencida ${enLo}`);
+    const m = M[0], x = m.ok / m.n * 100, ok = x >= ANS_META, r = Math.round(x);
+    return es(ok ? 'ok' : 'mal', `${!ok && r >= ANS_META ? ansNum(Math.floor(x * 10) / 10) : r} %`, c.k === 'plazoDev' ? `${m.ok} de ${m.n} contra la fecha límite, no los días del ANS`
+      : `${m.ok} de ${m.n} ${R.length > 1 || c.k === 'citas' ? `en «${m.t || m.hito}»` : m.n === 1 ? 'cumplió' : 'cumplieron'} · meta ${ANS_META} %${c.sec === 'Indicadores' ? '' : ' (nuestra)'}`); }
+  const d = !ansPtHay(D, op) ? '' : ANS_PUNTO_DATO[c.k] ? ANS_PUNTO_DATO[c.k](D) : c.nota || '';
+  return d ? es('parte', 'En parte', d) : es('vacio', 'Nada que medir');
+}
+// los casos de ese punto que no se ven con el periodo y la operación elegidos (para no decir «sin casos» y ya)
+function ansPtCasosFuera(k, L){ return (window.CASOS || []).filter(x => !x.borrada && x.clausula === k && !L.some(y => y.id === x.id)).length; }
+let ANS_PT = null;   // los puntos de la última pintada: filtrar, buscar o abrir uno no vuelve a medir los viajes
+function ansPuntos(D){ return {D, G: ANS_TEMAS.map(([g, ks]) => ({g, p: ks.map(k => ansPunto(ANS_CLAUSULAS.find(c => c.k === k), D))}))}; }
+
+function htmlPuntosANS(D){
+  ANS_PT = ansPuntos(D);
+  // el punto abierto que ya no sale con el filtro (cambió la operación, el periodo o los datos) deja de estar abierto
+  if (ANS.pk && !ANS_PT.G.some(g => g.p.some(p => p.k === ANS.pk && ansPtVe(p, g.g)))) ANS.pk = '';
+  return `<div class="an-blq" id="anPuntos"><h3>Los ${ANS_CLAUSULAS.length} puntos del ANS</h3>
+    <p class="an-nota">Todo lo que pide el ANS, por tema. Clic en un color: solo esos. Clic en un punto: qué dice el ANS, cómo se mide y qué falta. La meta de ${ANS_META} % la pone el ANS en sus indicadores; donde dice «nuestra», el ANS no pone porcentaje y usamos la misma.</p>
+    <div id="anPtRes">${htmlPuntosResANS()}</div>
+    <div class="an-pt-her"><input id="anPtQ" type="search" autocomplete="off" maxlength="60" value="${esc(ANS.pq)}" placeholder="Buscar: citas, pito, factura…" aria-label="Buscar un punto del ANS"><span id="anPtCu" class="an-pt-her" role="status">${htmlPuntosCuentaANS()}</span></div>
+    <div id="anPtLista">${htmlPuntosListaANS()}</div></div>`;
+}
+function ansPtVe(p, g){ if (ANS.caso && ANS.caso.desde === 'pt:' + p.k) return true;   // con un caso a medio escribir, el punto no se esconde
+  const q = minus(String(ANS.pq || '').trim());
+  return (!ANS.pf || p.e === ANS.pf) && (!q || minus([p.t, p.c.txt, p.c.sec, g, p.s, p.v].join(' ')).includes(q)); }
+function htmlPuntosResANS(){
+  const T = ANS_PT.G.flatMap(g => g.p), n = e => T.filter(p => p.e === e).length;
+  if (ANS.pf === 'vacio' && !n('vacio')) ANS.pf = '';
+  return `<div class="an-pt-res${ANS.pf ? ' f' : ''}">${Object.entries(ANS_PUNTO_EST).filter(([e]) => e !== 'vacio' || n(e)).map(([e, l]) => `<button type="button" id="anPf-${e}" class="an-pt-${e}" data-an-pf="${e}" aria-pressed="${ANS.pf === e}" style="flex-grow:${n(e)}"><i></i><b>${n(e)}</b><span>${l}</span></button>`).join('')}</div>`;
+}
+function htmlPuntosCuentaANS(){
+  const t = ANS_CLAUSULAS.length, n = ANS_PT.G.reduce((s, g) => s + g.p.filter(p => ansPtVe(p, g.g)).length, 0);
+  return `${ANS.pf || String(ANS.pq || '').trim() ? `<button type="button" class="btn" data-an-pt-todos="1">Ver los ${t}</button>` : ''}<span class="an-nota" style="margin:0">${n === t ? `Se ven los ${t}` : `Se ve${n === 1 ? '' : 'n'} ${n} de ${t}`}</span>`;
+}
+function htmlPuntosListaANS(){
+  const h = ANS_PT.G.map(({g, p: P}) => { const L = P.filter(p => ansPtVe(p, g)); if (!L.length) return '';
+    const n = e => P.filter(p => p.e === e).length, r = [['mal', 'no se cumple', 'no se cumplen'], ['ok', 'se cumple', 'se cumplen'], ['no', 'sin medir', 'sin medir']].filter(x => n(x[0])).map(([e, s, pl]) => ansPl(n(e), s, pl));
+    return `<section class="an-pt-t"><div class="an-pt-th"><h4>${esc(g)}</h4><span class="an-nota" style="margin:0">${[ansPl(P.length, 'punto'), ...r].join(' · ')}</span><span class="an-pt-mini" aria-hidden="true">${Object.keys(ANS_PUNTO_EST).flatMap(e => P.filter(p => p.e === e)).map(p => `<i class="an-pt-${p.e}"></i>`).join('')}</span></div>
+      <div class="an-pt-ps">${L.map(p => `<button type="button" class="an-pt an-pt-${p.e}" id="anPt-${p.k}" data-an-pt="${p.k}" aria-expanded="${ANS.pk === p.k}"><i></i><span>${esc(p.t)}</span><em>${esc(p.v)}</em>${p.s ? `<small>${esc(p.s)}</small>` : ''}</button>${ANS.pk === p.k ? htmlPuntoDetANS(p) : ''}`).join('')}</div></section>`; }).join('');
+  return h || `<div class="kl-vacio">${String(ANS.pq || '').trim() ? 'Ningún punto con esa búsqueda' : 'Ningún punto'}${ANS.pf ? ` en «${ANS_PUNTO_EST[ANS.pf]}»` : ''}.</div>`;
+}
+// el punto abierto: lo que dice el ANS, sus casos, cómo está hoy, qué falta para medirlo y sus números (clic: sus viajes)
+function htmlPuntoDetANS(p){
+  const c = p.c, L = ansAceptaCasos(c) ? ansCasosDe(c.k).slice().sort((a, b) => String(b.fechaCaso).localeCompare(String(a.fechaCaso))) : [], pend = L.filter(ansCasoPend).length;
+  // el botón dice la misma cifra del punto; si la lista que abre trae más (otra operación, nacionales), también lo dice
+  const D = ANS_PT.D, N = c.mide.map(r => { const n = ansNumeroDe(D, r), k = r.slice(2); if (!n || !(n.det || n.ir)) return null;
+    if (r[0] === 'p') { const x = D.P.find(y => y.k === k), d = ansPtDiasOp(D, ANS_PUNTO_OP[c.k] || '', k); return x && d !== x.dias ? {...n, l: `${x.t}: ${d} d (la lista trae todas las operaciones: ${x.dias} d)`} : n; }
+    if (r === 'c:fac') { const m = D.C.find(y => y.k === 'fac'), a = ansPtMetrica(m); return m && a.n !== m.n ? {...n, l: `${m.t} (la lista trae también los nacionales: ${m.ok} de ${m.n})`} : n; }
+    return n; }).filter(Boolean);
+  return `<div class="an-pt-det" id="anPtDet-${c.k}"><h5>Lo que dice el ANS (${esc(c.sec)})</h5><p><q>${esc(c.txt)}</q></p>
+    ${L.length ? `<h5>${L.length === 1 ? 'El caso' : 'Los casos'}</h5>${L.map(x => `<p><b>${esc(x.id)}</b> · ${fd(x.fechaCaso)}${[x.viaje, x.placa].filter(Boolean).map(y => ' · ' + esc(y)).join('')} · ${esc(x.que)} <span class="an-tag ${ansCasoPend(x) || x.responsable === 'ETP' ? 'mal' : 'ok'}">${ansCasoPend(x) ? 'por aclarar · cuenta contra ETP' : 'aclarado: ' + (x.responsable === 'ETP' ? 'de ETP' : esc(x.responsable))}</span></p>`).join('')}` : ''}
+    ${c.nota ? `<h5>Cómo está hoy</h5><p>${esc(c.nota)}</p>` : ''}
+    ${p.e === 'cero' && !L.length ? '<h5>Ojo</h5><p>Sin casos quiere decir que nadie ha anotado una falla en el periodo y la operación elegidos, no que esté comprobado.</p>' : ''}
+    ${c.e === 'no' ? `<h5>Para medirlo</h5><p>${ANS_PUNTO_FALTA[c.k] ? `Propuesta: ${esc(ANS_PUNTO_FALTA[c.k])}.` : 'Nada: no es una tarea de ETP.'}</p>` : ''}
+    <div class="an-bts an-pt-bts">${pend ? `<button type="button" class="btn primary" data-an-ir="anCasos">Ir a ${pend === 1 ? 'aclarar el caso' : 'aclarar los casos'}</button>` : ''}${N.map(n => n.det ? `<button type="button" class="btn" data-an-det="${esc(n.det)}">Ver los viajes · ${esc(n.l)}</button>` : `<button type="button" class="btn" data-an-ir="${esc(n.ir)}">Ver ${esc(n.l)}</button>`).join('')}
+      <button type="button" class="btn" data-an-det="a:${c.k}">📄 Verlo en el ANS completo</button></div>
+    ${htmlCasosClausula(c, 'pt:' + c.k)}</div>`;
+}
+// repinta solo este bloque (filtrar, buscar, abrir un punto) y deja el foco donde estaba; el cuadro de buscar no se toca
+function pintarPuntosANS(foco){
+  if (!ANS_PT || !$('#anPtLista')) return;
+  $('#anPtRes').innerHTML = htmlPuntosResANS(); $('#anPtCu').innerHTML = htmlPuntosCuentaANS(); $('#anPtLista').innerHTML = htmlPuntosListaANS();
+  if (foco) document.getElementById(foco)?.focus({preventScroll: true});
+}
+// antes de cambiar lo que se ve: un formulario con algo escrito avisa y no se pierde (false); si se cerró uno vacío, se repinta todo
+function ansPtSoltar(){ const habia = ANS.acl || ANS.caso || ANS.casoAcl; if (!ansSoltarFormularios()) return false; if (habia) ANS_PT_TODO = true; return true; }
+let ANS_PT_TODO = false;
+function ansPtPinta(foco){ if (ANS_PT_TODO) { ANS_PT_TODO = false; pintarANS(); if (foco) document.getElementById(foco)?.focus({preventScroll: true}); } else pintarPuntosANS(foco); }
+// los clics del bloque (montarANS); true = era de aquí
+function ansClicPunto(e){
+  const q = s => e.target.closest(s), f = q('[data-an-pf]'), p = q('[data-an-pt]'), t = q('[data-an-pt-todos]');
+  if (!f && !p && !t) return false;
+  if (!ansPtSoltar()) return true;
+  if (f) { ANS.pf = ANS.pf === f.dataset.anPf ? '' : f.dataset.anPf; ANS.pk = ''; ansPtPinta(f.id); }
+  else if (p) { const y = p.getBoundingClientRect ? p.getBoundingClientRect().top : 0; ANS.pk = ANS.pk === p.dataset.anPt ? '' : p.dataset.anPt; ansPtPinta(p.id);
+    const n = p.getBoundingClientRect && document.getElementById(p.id); if (n) $('#v-ans').scrollTop += n.getBoundingClientRect().top - y; }   // al cerrarse el de arriba, el punto presionado no se mueve de su sitio
+  else { ANS.pf = ''; ANS.pq = ''; ANS.pk = ''; $('#anPtQ').value = ''; ansPtPinta('anPtQ'); }
+  return true;
+}
+function ansBuscaPunto(e){ if (e.target.id !== 'anPtQ') return; const el = e.target;
+  if (el.value === ANS.pq) return;
+  if (!ansPtSoltar()) { el.value = ANS.pq; return; }
+  ANS.pq = el.value; ANS.pk = ''; ansPtPinta(); }
+// Escape: primero borra la búsqueda o cierra el punto abierto; false = no había nada que cerrar aquí
+function ansEscapePuntos(){
+  if (ANS.det || !$('#anPtLista')) return false;
+  if (document.activeElement && document.activeElement.id === 'anPtQ' && ANS.pq) { ANS.pq = ''; ANS.pk = ''; $('#anPtQ').value = ''; pintarPuntosANS(); return true; }
+  if (ANS.pk) { const id = 'anPt-' + ANS.pk; ANS.pk = ''; pintarPuntosANS(id); return true; }
+  return false;
+}
 /* ---------- ans2.js · ⚖️ ANS conjunto: la versión 2 del ANS, lo que le toca a cada parte, con los días movibles en vivo (11-dic-2026) ----------
  * Capa: pantalla (con sus cálculos, que salen de ans.js: no copia su lógica). Solo para el equipo; solo informa: no escribe nada en el
  * servidor (los días movidos quedan en este equipo, localStorage 'rkt-ans2-par').
