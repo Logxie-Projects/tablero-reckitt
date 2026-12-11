@@ -10561,7 +10561,7 @@ montarDevolucion();
 // Al recargar guarda la vista, el modo, los filtros y el punto de la página (sessionStorage rkt-estado) e inicio.js los devuelve:
 // se ve igual que antes. La dirección nueva (?v=<nueva>) evita la copia guardada del navegador y de GitHub Pages. La sesión
 // "Ingresar como" se conserva. En la copia local sin publicar (app/index.html) no hace nada.
-const VERSION_TABLERO = '15671d2f59';
+const VERSION_TABLERO = '755936168a';
 const REVISAR_VERSION_MIN = 5;
 const ocupado = () => !!document.querySelector('.ov.open, #chat.open') || !!($('#mNCambios') && $('#mNCambios').textContent);
 // lo que se ve ahora (vista, modo, filtros, punto de la página), para dejarlo igual después de recargar (inicio.js restaurarEstado)
@@ -13098,12 +13098,14 @@ if (typeof document !== 'undefined' && document.getElementById('btnCsv')) montar
  *  - Cada tarjeta, tres %: lo de Reckitt (avisó o entregó a tiempo), lo de ETP (cumplió desde que supo) y Operación (la fecha original,
  *    la misma de 📏 ANS Reckitt). Los pasos, sus fechas pedidas y sus aclaraciones son los de ans.js (ansCumplimiento, ansPasoViaje).
  *  - Regla común «cambio tardío de Reckitt» (N en días hábiles, como el ANS: «un mínimo de dos dias hábiles»; los festivos todavía no se
- *    descuentan): un cambio de causa Reckitt registrado menos de N días hábiles antes de la fecha que tenía cuenta contra Reckitt. El
- *    paso sale de la cuenta de ETP solo si el cambio de Reckitt que fijó la fecha pedida le dejó menos de N días hábiles para cumplirla,
+ *    descuentan): un cambio de causa Reckitt registrado menos de N días hábiles antes de la fecha que tenía cuenta contra Reckitt. ETP se
+ *    mide desde el aviso (ver 11-dic (4) abajo) solo si el cambio de Reckitt que fijó la fecha pedida le dejó menos de N días hábiles,
  *    y no si después ETP la atrasó por su cuenta (revisión 11-dic: antes cualquier cambio tardío lo sacaba, aunque un aplazamiento le
  *    diera días de sobra o la falla fuera de ETP). Revisión 11-dic (2): ni si la falla es de ETP aunque no se haya hecho (la atrasó, o el
  *    equipo la aclaró como de ETP), y solo cuenta el cambio que fijó la fecha pedida (en la devolución, si pasa el límite de la ruta).
  *    Hoy la fecha del aviso es la del registro en el tablero (puede ser después del real).
+ *    11-dic (4), decisión del usuario: ese paso ya no sale sin tope de la cuenta de ETP: se mide desde el registro del cambio + N días
+ *    hábiles (nunca antes de la fecha pedida); solo queda fuera mientras ese plazo no vence. Con documentos tarde también, vale el más largo.
  *  - IMPO: Reckitt debe tener los documentos listos dDoc días antes de la fecha pedida; si llegaron tarde, ETP se mide desde ellos: la
  *    entrega en bodega a más tardar kRet días (retiro en puerto) más el camino de la ruta después (revisión 11-dic: antes solo el retiro).
  *  - Devolución: la entrega en bodega (o el urbano, si hubo bodega de paso) + los días de la ruta (líneas 110-112 del ANS; «patio en la
@@ -13155,6 +13157,8 @@ function ans2Cambios(par){ const d = ANS2_DEF;
 // el ANS dice «dos dias hábiles» (antes se contaban días calendario: un cambio del viernes para el lunes contaba 3)
 function ans2Habiles(a, b){ const d = dDias(a, b); if (d == null) return null; if (d < 0) return -ans2Habiles(b, a);
   let n = 0; for (let i = 1; i <= d; i++) { const w = new Date(addDias(a, i) + 'T12:00').getDay(); if (w > 0 && w < 6) n++; } return n; }
+// la fecha n días hábiles después de a (lunes a viernes; n = 0: el mismo día). Para «desde el aviso + N días hábiles» (11-dic (4))
+function ans2MasHabiles(a, n){ let f = a, k = 0; while (k < n) { f = addDias(f, 1); const w = new Date(f + 'T12:00').getDay(); if (w > 0 && w < 6) k++; } return f; }
 // el cambio de Reckitt con el aviso más corto en las fechas de un paso: días hábiles del registro del cambio a la fecha que tenía antes
 // (lo de Reckitt: avisó tarde algún cambio)
 function ans2Aviso(v, hito){
@@ -13196,9 +13200,10 @@ function ans2Base(){
 /* ---------- lo barato: clasificar con los días de los controles ---------- */
 const ans2Hab = n => ansPl(n, 'día hábil', 'días hábiles');
 const ans2TxtAviso = d => d > 0 ? `${ans2Hab(d)} antes de la fecha que tenía` : d === 0 ? 'el mismo día de la fecha que tenía' : `${ans2Hab(-d)} después de la fecha que tenía`;
-// rec = lo de Reckitt: 'ok' | 'tarde' | 'sin' (sin dato); etp = 'cumple' | 'falla' | 'fuera' (sale de la cuenta de ETP); op = en la fecha original.
-// tardio = Reckitt avisó tarde algún cambio (cuenta contra Reckitt); corto = sale de la cuenta de ETP por el poco tiempo que le dejó el cambio
-// de Reckitt que fijó la fecha pedida (revisión 11-dic: no si ETP la atrasó después por su cuenta: esa falla sigue siendo suya).
+// rec = lo de Reckitt: 'ok' | 'tarde' | 'sin' (sin dato); etp = 'cumple' | 'falla' | 'fuera' (fuera de la cuenta de ETP: todavía en plazo);
+// op = en la fecha original. tardio = Reckitt avisó tarde algún cambio (cuenta contra Reckitt); poco = el cambio de Reckitt que fijó la fecha
+// pedida le dejó a ETP menos de N días hábiles; corto = poco y sin falla propia de ETP: ETP se mide desde el aviso + N días hábiles (11-dic (4);
+// antes salía de su cuenta sin tope). Revisión 11-dic: no si ETP la atrasó después por su cuenta: esa falla sigue siendo suya.
 // Revisión 11-dic (2): la falla propia de ETP sigue en su cuenta también si el paso venció sin hacerse (antes solo si se hizo tarde) y si el
 // equipo la aclaró en 📏 ANS Reckitt como de ETP; y el texto dice cuál de las dos fue (antes decía «ETP la atrasó» también en lo aclarado)
 const ans2FallaPropia = x => x.propio ? 'después ETP la atrasó' : (x.acl && responsable(x.acl.causa) === 'Entrapetrol') || x.falla === 'etp' ? 'el equipo lo aclaró como de ETP' : '';
@@ -13207,17 +13212,28 @@ function ans2Clasificar(p, par, conDoc){
   const docD = conDoc && p.lev ? dDias(p.lev, x.pedida) : null, docTarde = docD != null && docD < par.dDoc, por = [];
   let etp = x.cumple ? 'cumple' : 'falla';
   if (tardio) por.push(`Reckitt registró un cambio ${ans2TxtAviso(p.aviso.d)} (mínimo ${ans2Hab(par.N)})`);
-  if (poco) { if (corto) etp = 'fuera';
-    por.push(`ETP tuvo ${ans2Hab(p.plazo.d)} para la fecha pedida ${fd(x.pedida)} (cambio de Reckitt registrado ${fd(ansD10(p.plazo.r.fecha))})${corto ? '' : ': sigue en su cuenta porque ' + propia}`); }
+  // 11-dic (4), decisión del usuario («Sí, cámbiala»): con poco aviso de Reckitt, el paso ya no sale sin tope de la cuenta de ETP: ETP se mide
+  // desde el registro del cambio + N días hábiles (y nunca antes de la fecha pedida), como con los documentos. Antes salía aunque ETP lo
+  // hiciera muchos días después. Sale de su cuenta solo mientras ese nuevo plazo no vence
+  // revisión 11-dic (5): si el paso ya cumplió (en la fecha pedida, o aclarado en 📏 como de Reckitt o terceros) no se muestra un «a más tardar»
+  // que no se usó; con falla propia de ETP, el texto ya no dice «sigue en su cuenta» si después lo mide la regla de los documentos
+  const limAv = corto && !x.cumple ? [x.pedida, ans2MasHabiles(ansD10(p.plazo.r.fecha), par.N)].sort()[1] : '';
+  const docMide = docTarde && !x.cumple;
+  if (poco) por.push(`ETP tuvo ${ans2Hab(p.plazo.d)} para la fecha pedida ${fd(x.pedida)} (cambio de Reckitt registrado ${fd(ansD10(p.plazo.r.fecha))})`
+    + (limAv ? `: se mide desde el aviso + ${ans2Hab(par.N)}, a más tardar ${fd(limAv)}` : corto ? '' : `: no se mide desde el aviso porque ${propia}`)
+    + (x.cumple && x.acl && ['Reckitt', 'Terceros'].includes(responsable(x.acl.causa)) ? ' · aclarado en 📏 ANS Reckitt como de ' + responsable(x.acl.causa) : ''));
   if (x.soloRuta) por.push(x.soloRuta);
   if (docTarde) por.push(`documentos listos ${fd(p.lev)}, ${docD < 0 ? ansPl(-docD, 'día') + ' después de' : ansPl(docD, 'día') + ' antes de'} la fecha pedida (mínimo ${par.dDoc})`);
   // documentos tarde y no llegó el día pedido: ETP se mide desde que los tuvo. Revisión 11-dic: la entrega en bodega (el paso de la tarjeta)
-  // a más tardar kRet días al retiro en puerto más el camino de la ruta; antes solo el retiro, y una entrega muy tardía quedaba cumplida
-  if (!corto && docTarde && !x.cumple) { const lim = addDias(addDias(p.lev, par.kRet), p.tr);
-    etp = x.real ? (x.real <= lim ? 'cumple' : 'falla') : lim < HOY ? 'falla' : 'fuera';
-    por.push(`ETP se mide desde los documentos: entrega a más tardar ${fd(lim)} (${ansPl(par.kRet, 'día')} al retiro en puerto + ${ansPl(p.tr, 'día')} de camino)`
-      + (x.real ? ` · entregó ${fd(x.real)}` : lim < HOY ? ' · sin entregar' : ': todavía en plazo') + (p.ret ? ` · retiró en puerto ${fd(p.ret)}` : '')); }
-  return {v: p.v, x, tardio, corto, docTarde, rec: tardio || docTarde ? 'tarde' : conDoc && !p.lev ? 'sin' : 'ok', etp, op: !!x.op, txt: x.txt + (p.nota ? ' · ' + p.nota : ''), por: por.join(' · ')};
+  // a más tardar kRet días al retiro en puerto más el camino de la ruta; antes solo el retiro, y una entrega muy tardía quedaba cumplida.
+  // 11-dic (4): con las dos reglas, vale el plazo más largo de las dos (también si la falla es propia: sin documentos no podía hacerlo)
+  const limDoc = docMide ? addDias(addDias(p.lev, par.kRet), p.tr) : '', lim = [limAv, limDoc].sort()[1];
+  if (docMide) por.push(`ETP se mide desde los documentos: entrega a más tardar ${fd(limDoc)} (${ansPl(par.kRet, 'día')} al retiro en puerto + ${ansPl(p.tr, 'día')} de camino)`
+    + (p.ret ? ` · retiró en puerto ${fd(p.ret)}` : ''));
+  if (lim) { etp = x.real ? (x.real <= lim ? 'cumple' : 'falla') : lim < HOY ? 'falla' : 'fuera';
+    const cual = limAv && limDoc ? `vale el plazo más largo, ${fd(lim)} (${lim === limDoc ? 'documentos' : 'aviso'}): ` : '';
+    por.push(cual + (x.real ? `hecho ${fd(x.real)}${x.real <= lim ? ': dentro del plazo' : ': después del plazo'}` : lim < HOY ? 'sin hacer' : 'todavía en plazo: fuera de la cuenta de ETP')); }
+  return {v: p.v, x, tardio, poco, corto, desdeAviso: !!limAv, docTarde, rec: tardio || docTarde ? 'tarde' : conDoc && !p.lev ? 'sin' : 'ok', etp, op: !!x.op, txt: x.txt + (p.nota ? ' · ' + p.nota : ''), por: por.join(' · ')};
 }
 // la devolución con la fecha límite de la ruta (una vez por viaje y fecha límite: mover el control a un valor ya visto no recalcula)
 function ans2Dev(B, par){
@@ -13311,7 +13327,7 @@ function ans2Resultados(par){
 /* ---------- las tarjetas ---------- */
 const htmlNumA2 = (c, txt, ayuda, unidad) => `<label class="a2-n"><span>${esc(txt)}</span><input type="number" min="0" max="${ANS2_MAX}" step="1" inputmode="numeric" id="a2p-${c.replace(/[^\w]/g, '_')}" data-a2-par="${esc(c)}" value="${ans2Valor(A2.par, c)}"><span>${unidad || 'días'}</span>${ayuda ? `<small>${esc(ayuda)}</small>` : ''}</label>`;
 const ANS2_TARJETAS = [
-  {k: 'col', t: 'Colocación EXPO', op: 'EXPO', recL: 'Reckitt avisó a tiempo', mide: 'Vehículo en planta el día que Reckitt pidió, contado desde que ETP supo: un cambio de Reckitt avisado tarde sale de la cuenta de ETP.'},
+  {k: 'col', t: 'Colocación EXPO', op: 'EXPO', recL: 'Reckitt avisó a tiempo', mide: 'Vehículo en planta el día que Reckitt pidió, contado desde que ETP supo: si un cambio de Reckitt le dejó menos del aviso mínimo, ETP se mide desde el registro del cambio + ese aviso (regla común).'},
   {k: 'ret', t: 'Citas y retiro del vacío EXPO', op: 'EXPO', recL: 'Reckitt avisó a tiempo', mide: 'Cita y retiro del vacío en el patio el día pedido; sin citas o si el patio no entrega, es de un tercero (como en 📏 ANS Reckitt).'},
   {k: 'pto', t: 'Entrega en puerto EXPO', op: 'EXPO', recL: 'Reckitt avisó a tiempo', mide: 'Entrega en el puerto en la fecha pedida (la cita de ingreso).'},
   {k: 'dst', t: 'Llegada a bodega IMPO', op: 'IMPO', recL: 'Reckitt entregó a tiempo', mide: 'Llegada a la bodega el día pedido. Reckitt: los documentos listos con estos días de anticipación; si llegaron tarde, ETP se mide desde ellos: la entrega en bodega a más tardar los días máximos al retiro en puerto más el camino de la ruta.',
@@ -13365,13 +13381,16 @@ function htmlResA2(t, D){
   return htmlPctsA2(t, q) + nota + htmlListaA2(t, L);
 }
 function htmlReglaA2(){
-  return `<div class="an-blq"><h3>Regla común: cambio tardío de Reckitt</h3><div class="a2-cab"><div><p class="an-nota">Si Reckitt cambia la fecha de un paso con menos de estos días hábiles antes de la fecha que tenía, cuenta contra Reckitt. Si además ETP quedó con menos de estos días hábiles para la fecha nueva, el paso sale de la cuenta de ETP, salvo que la falla sea de ETP: después la atrasó por su cuenta, o el equipo la aclaró en 📏 ANS Reckitt como de ETP. Días hábiles: de lunes a viernes (los festivos todavía no se descuentan). <b>Hoy la fecha del aviso es la del registro del cambio en el tablero</b>, que puede ser después del aviso real (el correo).</p></div>
+  return `<div class="an-blq"><h3>Regla común: cambio tardío de Reckitt</h3><div class="a2-cab"><div><p class="an-nota">Si Reckitt cambia la fecha de un paso con menos de estos días hábiles antes de la fecha que tenía, cuenta contra Reckitt. Si además ETP quedó con menos de estos días hábiles para la fecha nueva, ETP se mide desde el aviso: a más tardar estos días hábiles después del registro del cambio (nunca antes de la fecha pedida); solo sale de su cuenta mientras ese plazo no vence. Si la falla es de ETP (después la atrasó por su cuenta, o el equipo la aclaró en 📏 ANS Reckitt como de ETP), no se mide desde el aviso: sigue con la fecha pedida (en la llegada a bodega IMPO con documentos tarde, con el plazo desde los documentos). Días hábiles: de lunes a viernes (los festivos todavía no se descuentan). <b>Hoy la fecha del aviso es la del registro del cambio en el tablero</b>, que puede ser después del aviso real (el correo).</p></div>
     <div class="a2-ctl">${htmlNumA2('N', 'Aviso mínimo de un cambio', 'inicial: los 2 días hábiles con que se confirma la programación (ANS)', 'días hábiles')}</div></div><div id="a2-r-regla"></div></div>`;
 }
 function htmlReglaResA2(D){
-  const P = ANS2_PASOS.filter(ans2Ve).flatMap(k => D.R[k]), t = P.filter(z => z.tardio), c = P.filter(z => z.corto), f = c.filter(z => !z.x.cumple).length;
+  const P = ANS2_PASOS.filter(ans2Ve).flatMap(k => D.R[k]), t = P.filter(z => z.tardio), c = P.filter(z => z.poco);
+  // 11-dic (4): esos pasos ya no salen sin más de la cuenta de ETP: se miden desde el aviso + N días hábiles. Revisión 11-dic (5): cuenta todos
+  // los de poco plazo (también los de falla propia) y el resultado es «con su plazo» (puede valer el de los documentos, si es más largo)
+  const a = c.filter(z => z.desdeAviso), pr = c.filter(z => !z.corto).length, n = e => a.filter(z => z.etp === e).length, [bien, mal, plazo] = ['cumple', 'falla', 'fuera'].map(n);
   return `<div class="an-cuenta">Con ${ans2Hab(D.par.N)}: <b>${ansPl(t.length, 'paso')}</b> con un cambio de Reckitt avisado tarde ${t.length === 1 ? 'cuenta' : 'cuentan'} contra Reckitt;
-    <b>${ansPl(c.length, 'paso')}</b> ${c.length === 1 ? 'sale' : 'salen'} de la cuenta de ETP porque le quedaron menos días para la fecha pedida${f ? ` (${f} no se ${f === 1 ? 'cumplió' : 'cumplieron'} en esa fecha)` : ''}.</div>`;
+    a ETP le quedaron menos días para la fecha pedida en <b>${ansPl(c.length, 'paso')}</b>${a.length ? `: ${a.length === 1 ? 'el que no se cumplió en esa fecha se midió' : `los ${a.length} que no se cumplieron en esa fecha se midieron`} desde el aviso + ${ans2Hab(D.par.N)}, con su plazo ${bien} a tiempo, ${mal} tarde${plazo ? ` y ${plazo} todavía en plazo (fuera de su cuenta)` : ''}` : ''}${pr ? `; ${pr} con falla propia de ETP no se ${pr === 1 ? 'mide' : 'miden'} desde el aviso` : ''}.</div>`;
 }
 // «Mejoramiento conjunto»: lo de cada parte, los días perdidos de cada lado (ansDiasPerdidos) y las 3 causas que más días cuestan
 function htmlConjuntoA2(D){
