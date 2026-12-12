@@ -1937,7 +1937,7 @@ const reprogsDe = v => String(v.reprog||'').split(';;').map(x => x.trim()).filte
  * Debajo de la causa (que sigue igual) se elige el motivo; se pide solo cuando la fecha se ATRASA (adelantar no es una demora). */
 const MOTIVOS_CAUSA = {
   'Cliente (Reckitt)': [['noListo', 'No estaba listo'], ['programacion', 'Cambió la programación'], ['bodegajes', 'Bodegajes o días libres sin liquidar'], ['noRecibe', 'El destino no recibe']],
-  'Transportadora (Entrapetrol)': [['sinVehiculo', 'Sin vehículo'], ['conductor', 'Conductor no llegó o canceló'], ['varado', 'Vehículo varado'], ['docsVehiculo', 'Documentos del vehículo'], ['errorProg', 'Error de programación']],
+  'Transportadora (Entrapetrol)': [['sinVehiculo', 'Sin vehículo'], ['conductor', 'Conductor no llegó o canceló'], ['varado', 'Vehículo varado'], ['docsVehiculo', 'Documentos del vehículo'], ['errorProg', 'Error de programación'], ['otroEtp', 'Otro']],
   'Patio, puerto o naviera': [['sinCitas', 'Sin citas en puerto o patio'], ['patioNoEntrega', 'El patio no entrega el contenedor'], ['otroTerceros', 'Otro']],
 };
 const motivosDe = causa => MOTIVOS_CAUSA[causa] || [];
@@ -7240,6 +7240,7 @@ function leerCausa(box){
   if (!causa) return {...d, error: 'Elija la causa del cambio de fecha'};
   // 10-dic (📏 ANS Reckitt): el motivo exacto se pide cuando alguna fecha se atrasa; adelantar no es una demora
   if (motivosDe(causa).length && !motivo && atrasaCausa(box)) return {...d, error: 'Elija qué pasó exactamente (debajo de la causa)'};
+  if (motivo === 'otroEtp' && !detalle && atrasaCausa(box)) return {...d, error: 'Escriba qué pasó: eligió «Otro»'};   // 11-dic: «Otro» solo, sin decir qué, no se puede aclarar después
   if (r === 'Terceros' && !detalle) return {...d, error: 'Escriba qué pasó: va en el aviso al cliente'};
   const corto = t => String(t || '').replace(/[|;]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
   let respaldo = '';
@@ -7260,7 +7261,7 @@ function pintarCausa(box){
   mot.classList.toggle('hidden', !pideMot);
   if (pideMot) mot.querySelector('.ca-mots').innerHTML = mots.map(([k, n]) => `<button type="button" class="ca-mo${k === box.dataset.motivo ? ' on' : ''}" data-motivo="${esc(k)}">${esc(n)}</button>`).join('');
   const det = box.querySelector('.ca-det');
-  det.placeholder = ter ? (causa.startsWith('Patio') ? '¿Qué pasó? (ej: el patio no tenía citas de retiro para el 10 nov)' : '¿Qué pasó? (ej: paro camionero en la vía a Buenaventura)') : 'Detalle (opcional)';
+  det.placeholder = ter ? (causa.startsWith('Patio') ? '¿Qué pasó? (ej: el patio no tenía citas de retiro para el 10 nov)' : '¿Qué pasó? (ej: paro camionero en la vía a Buenaventura)') : box.dataset.motivo === 'otroEtp' && pideMot ? '¿Qué pasó?' : 'Detalle (opcional)';
   const d = leerCausa(box), c = cli && box.dataset.medio === 'correo' ? correoDelCliente(v, d.quienK) : null;
   const cc = box.querySelector('.ca-correo');
   cc.className = 'ca-correo' + (cli && box.dataset.medio === 'correo' ? (c ? ' ok' : ' espera') : '');
@@ -9006,7 +9007,7 @@ function marcarDocProg(i){
 if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('change', e => {
   const s = e.target.closest && e.target.closest('.prog-causa[data-pc]'); if (!s) return;
   const pm = document.querySelector(`.prog-motivo[data-pm="${s.dataset.pc}"]`); if (!pm) return;
-  const mots = s.value === 'Cliente (Reckitt)' ? [] : motivosDe(s.value);
+  const mots = s.value === 'Cliente (Reckitt)' ? [] : motivosDe(s.value).filter(m => m[0] !== 'otroEtp');   // «Otro» de ETP pide decir qué pasó y aquí no hay dónde escribirlo
   pm.innerHTML = mots.length ? `<option value="">¿Qué pasó exactamente?</option>${mots.map(([k, n]) => `<option value="${esc(k)}">${esc(n)}</option>`).join('')}` : '';
   pm.classList.toggle('hidden', !mots.length);
 });
@@ -10589,7 +10590,7 @@ montarDevolucion();
 // Al recargar guarda la vista, el modo, los filtros y el punto de la página (sessionStorage rkt-estado) e inicio.js los devuelve:
 // se ve igual que antes. La dirección nueva (?v=<nueva>) evita la copia guardada del navegador y de GitHub Pages. La sesión
 // "Ingresar como" se conserva. En la copia local sin publicar (app/index.html) no hace nada.
-const VERSION_TABLERO = 'c08694e9d4';
+const VERSION_TABLERO = 'fc01d8b7f9';
 const REVISAR_VERSION_MIN = 5;
 const ocupado = () => !!document.querySelector('.ov.open, #chat.open') || !!($('#mNCambios') && $('#mNCambios').textContent);
 // lo que se ve ahora (vista, modo, filtros, punto de la página), para dejarlo igual después de recargar (inicio.js restaurarEstado)
@@ -12040,7 +12041,7 @@ const ANS_CAUSAS = [
   ['otroTerceros', 'Patio, puerto o naviera (otro)', 'Terceros'], ['externo', 'Paro, vía o clima', 'Terceros'],
   ['sinVehiculo', 'ETP: sin vehículo', 'Entrapetrol'], ['conductor', 'ETP: conductor no llegó o canceló', 'Entrapetrol'],
   ['varado', 'ETP: vehículo varado', 'Entrapetrol'], ['docsVehiculo', 'ETP: documentos del vehículo', 'Entrapetrol'],
-  ['errorProg', 'ETP: error de programación', 'Entrapetrol'], ['etpAclarar', 'ETP: por aclarar qué pasó', 'Entrapetrol'],
+  ['errorProg', 'ETP: error de programación', 'Entrapetrol'], ['otroEtp', 'ETP: otro motivo', 'Entrapetrol'], ['etpAclarar', 'ETP: por aclarar qué pasó', 'Entrapetrol'],
   ['aclarar', 'Sin causa: por aclarar', 'aclarar']];
 
 /* ---------- periodo y ayudas ---------- */
@@ -12061,7 +12062,8 @@ const ansCancelado = v => situacion(v) === 'Cancelado' || v.estado === 'Cancelad
 // días que ya explican los cambios de fecha de esos campos (los que atrasan; sin «Corrección de dato»), el paso que más corrió.
 // sin = claves de motivo que NO se restan (las que mide la propia fuente). Para no contar dos veces los mismos días (revisión 10-dic)
 function ansExplicado(v, campos, sin){
-  const por = {}; reprogsDe(v).filter(r => campos.includes(r.campo) && r.causa !== 'Corrección de dato' && !(sin || []).includes(motivoDe(r).k)).forEach(r => {
+  const por = {}, R = reprogsDe(v), propia = r => (sin || []).includes(motivoDe(r).k) || (!!(sin || []).length && (A => !!A && sin.includes(ansCausaK(A)))(ansAclDeCambio(v, r, R)));
+  R.filter(r => campos.includes(r.campo) && r.causa !== 'Corrección de dato' && !propia(r)).forEach(r => {
     const d = dDias(r.antes, r.despues); if (d > 0) por[r.campo] = (por[r.campo] || 0) + d; });
   return Math.max(0, ...Object.values(por));
 }
@@ -12069,6 +12071,10 @@ function ansExplicado(v, campos, sin){
 const ansValeSinOp = v => v && !v.padre && !esPrueba(v) && !ansCancelado(v);
 const ansVale = v => ansValeSinOp(v) && (!ANS.op || v.operacion === ANS.op);
 const ansPct = (n, t) => t ? Math.round(n / t * 100) : null;
+// el % que se compara con la meta, en texto: si el redondeo lo haría ver como cumplido (97,6 → 98), va con un decimal (11-dic (6): la tarjeta
+// decía «98 % · meta 98 % · no cumple» y «Los 63 puntos», 97,6 %)
+const ansPctNum = x => { const r = Math.round(x); return x < ANS_META && r >= ANS_META ? ansNum(Math.floor(x * 10) / 10) : String(r); };
+const ansPctTxt = (n, t) => t ? ansPctNum(n / t * 100) : '—';
 // mediana de verdad: con un número par de viajes, el promedio de los dos del medio (revisión 10-dic)
 const ansMediana = L => { const s = L.filter(x => x != null && isFinite(x)).sort((a, b) => a - b), n = s.length; return !n ? null : n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2; };
 const ansNum = x => String(Math.round(x * 10) / 10).replace('.', ',');
@@ -12117,7 +12123,10 @@ function ansNovedades(v, rx){ return ansNovsDe(v.id).filter(n => ansNovAjena(n) 
  * «Que se pueda agregar comentario y eso cambie el porcentaje en la vista de KPIs, así sirve de página de calidad». Un paso que no se
  * cumplió sin causa registrada (movido sin causa; tarde o vencido sin mover la fecha) cuenta contra ETP hasta que alguien diga qué pasó.
  * La aclaración (Aclaraciones.gs, doPost 'aclararPaso') no mueve fechas ni manda correo: si fue Reckitt o un tercero, ETP cumplió su
- * parte; si fue ETP, queda como falla de ETP con su motivo. La última aclaración de un viaje y un paso es la que vale. */
+ * parte; si fue ETP, queda como falla de ETP con su motivo. La última aclaración de un viaje y un paso es la que vale.
+ * 11-dic (6), una sola definición de «por aclarar» (ansPorAclarar): el paso no se cumplió y nadie ha dicho QUÉ PASÓ. Entra también lo que
+ * ETP registró como suyo sin el motivo exacto (todo lo anterior al 10-dic): la pantalla decía «ETP: por aclarar qué pasó» y no dejaba
+ * aclararlo. Manda el motivo que ETP registró al mover la fecha; la aclaración dice lo que ese registro no dice, y no lo borra. */
 // pedida (revisión 11-dic): la aclaración explica el incumplimiento de ESA fecha pedida; si Reckitt pide otra fecha y ETP vuelve a fallar,
 // la vieja no lo excusa (las filas sin pedida valen para cualquiera)
 const ansAclaracion = (v, hito, pedida) => (window.ACLARACIONES || []).filter(a => a.viaje === v.id && a.hito === hito && !a.borrada && (!pedida || !a.pedida || a.pedida === pedida))
@@ -12130,8 +12139,16 @@ const ansExtraPlan = v => itemsExtra(v).filter(([c, x]) => x && ANS_EXTRA_PLAN.t
 function ansAclDePaso(v, hito){ if (!(window.ACLARACIONES || []).some(a => a.viaje === v.id && a.hito === hito)) return null;   // lo común: sin aclaraciones (rapidez)
   const i = (HITOS_PLAN[v.operacion] || []).findIndex(h => h[0] === hito); if (i < 0) return null;
   const x = ansPasoViaje(v, i, hito === 'Devolución del vacío', true); return (x && x.acl) || null; }
-const ansKDeAcl = A => { const rA = responsable(A.causa);
-  return ANS_CAUSAS.some(c => c[0] === A.motivo) ? A.motivo : rA === 'Entrapetrol' ? 'etpAclarar' : /^Externo/.test(A.causa) ? 'externo' : rA === 'Terceros' ? 'otroTerceros' : 'noListo'; };
+// la causa de ANS_CAUSAS de un cambio de fecha o de una aclaración (11-dic (6): una sola regla; estaba escrita tres veces)
+function ansCausaK(x){ const r = responsable(x.causa); if (/^Externo/.test(x.causa || '')) return 'externo';
+  const k = ['Entrapetrol', 'Terceros', 'Reckitt'].includes(r) ? motivoDe({...x, detalle: x.detalle || x.comentario}).k : '';
+  return r === 'Entrapetrol' ? k || 'etpAclarar' : r === 'Terceros' ? k || 'otroTerceros' : r === 'Reckitt' ? k || 'noListo' : 'aclarar'; }
+// la aclaración que le toca a un cambio de fecha (11-dic (6)): solo si no dice qué pasó, y solo si vino después del último cambio de Reckitt o
+// de un tercero en ese paso: la aclaración explica la fecha pedida vigente, no lo que ETP ya había atrasado antes. R = reprogsDe(v), con r adentro
+function ansAclDeCambio(v, r, R){ if (!['aclarar', 'etpAclarar'].includes(ansCausaK(r))) return null;
+  const h = (HITOS_PLAN[v.operacion] || []).find(x => x[2].includes(r.campo)), A = h && ansAclDePaso(v, h[0]); if (!A) return null;
+  const C = R.filter(x => h[2].includes(x.campo) && x.causa !== 'Corrección de dato');
+  return C.indexOf(r) > C.map(x => !['Entrapetrol', 'Sin causa'].includes(responsable(x.causa))).lastIndexOf(true) ? A : null; }
 const ansPesos = n => '$' + Number(n || 0).toLocaleString('es-CO');
 
 /* ---------- 1. cumplimiento del ANS (lo que responde ETP) ---------- */
@@ -12195,21 +12212,21 @@ function ansPasoViaje(v, i, dev, sinPer){
   if (!sinPer && !ansEnPer(real && real < pedida ? real : pedida)) return null;
   if (!hecho && pedida >= HOY) return null;   // todavía no vence
   const ok = !!hecho && real <= pedida;
-  const segDe = (rr, x, causa) => rr === 'Reckitt' ? 'reckitt' : rr === 'Terceros' ? (/^Externo/.test(causa) ? 'externo' : (x && motivoDe(x).k) || 'otroTerceros')
-    : rr === 'Entrapetrol' ? ((x && motivoDe(x).k) || 'etpAclarar') : rr === SIN_HISTORIAL ? 'sinRegistro' : 'aclarar';
+  const segDe = (rr, x, causa) => rr === 'Reckitt' ? 'reckitt' : rr === SIN_HISTORIAL ? 'sinRegistro' : ansCausaK({...x, causa});
   const deEx = () => segDe(responsable(ex.causa), ex, ex.causa);
   // ETP (o un cambio sin causa) movió la fecha y aun así se cumplió: no rompe el plan (como en «¿Dónde se pierden los días?»);
   // si antes la había movido Reckitt o un tercero, el tramo es de ellos
   // revisión 11-dic: un cambio de ETP que ADELANTÓ la fecha no pide motivo ni es demora: no es una causa propia del incumplimiento. Cuenta
   // como propio si ETP la ATRASÓ en algún cambio después del último de Reckitt o del tercero (aunque luego la adelantara un poco: 2.ª revisión)
   // (3.ª revisión: también si después la fecha volvió al plan o hubo un cambio sin causa; antes dependía de dónde quedó la fecha)
-  const atrasoEtp = C.slice(ex ? C.indexOf(ex) + 1 : 0).filter(x => responsable(x.causa) === 'Entrapetrol' && (dDias(x.antes, x.despues) ?? 1) > 0).pop() || null;
-  const propio = !!atrasoEtp;
+  const atrasos = C.slice(ex ? C.indexOf(ex) + 1 : 0).filter(x => responsable(x.causa) === 'Entrapetrol' && (dDias(x.antes, x.despues) ?? 1) > 0);
+  const atrasoEtp = atrasos.filter(x => motivoDe(x).k).pop() || atrasos[atrasos.length - 1] || null;   // el que dice qué pasó; si ninguno, el último
+  const propio = !!atrasoEtp, sinMotivo = propio && !ok && !motivoDe(atrasoEtp).k;
   let seg = !d && !ex ? (ok ? 'plan' : 'sinMover') : !d ? deEx() : etp && ok ? (ex ? deEx() : 'adelanto') : segDe(r, atrasoEtp || ult, d.causa);
   let falla = ok ? 'ok' : !hecho ? 'vencido' : propio ? 'etp' : 'aclarar';
   if (propio && !ok && ['aclarar', 'sinMover', 'etpAclarar'].includes(seg)) seg = segDe('Entrapetrol', atrasoEtp, atrasoEtp.causa);   // con el motivo que ETP registró
-  // 11-dic: lo que no se cumplió sin causa de ETP registrada se puede aclarar (no lo que ETP ya registró como suyo al atrasar la fecha)
-  const aclarable = falla === 'aclarar' || (falla === 'vencido' && !propio);
+  // 11-dic: lo que no se cumplió y nadie dijo qué pasó se puede aclarar; lo que ETP registró como suyo con su motivo, no (11-dic (6): sin motivo, sí)
+  const aclarable = falla === 'aclarar' || (falla === 'vencido' && !propio) || sinMotivo;
   const A = aclarable ? ansAclaracion(v, hito, pedida) : null;
   if (A) { const rA = responsable(A.causa);
     falla = rA === 'Reckitt' ? 'reckitt' : rA === 'Terceros' ? 'terceros' : falla === 'vencido' ? 'vencido' : 'etp';
@@ -12217,18 +12234,27 @@ function ansPasoViaje(v, i, dev, sinPer){
     if (['aclarar', 'etpAclarar', 'sinRegistro'].includes(seg)) seg = segDe(rA, {causa: A.causa, motivo: A.motivo, detalle: A.comentario}, A.causa); }
   // ansAclDePaso solo necesita la aclaración; ⚖️ ANS conjunto, si aquí se puede aclarar (revisión 11-dic (2): ans2PasoDev)
   if (sinPer) return {acl: A, aclarable};
+  // la fecha ya pasó y está puesta en el viaje, pero nadie la confirmó: si al confirmarla queda a tiempo, no hay nada que aclarar (11-dic (6))
+  const sinConf = !hecho && porConfirmar(v, k0) ? ansD10(f0) : '', porConf = !!sinConf && sinConf <= pedida && !A;
   // Operación (11-dic, «71 % porque no se realizó y hubo extra costos»): hecho a más tardar en la fecha ORIGINAL (devolución: la fecha
   // límite), la mueva quien la mueva. ETP: cumplió su parte (a tiempo contra la fecha pedida, o no se cumplió por Reckitt o un tercero)
   const op = !!hecho && real <= (dev ? lim : plan || pedida), cumple = ANS_CUMPLE.includes(falla);
   const ev = C.map(ansLineaCambio);
   if (A) ev.push(ansLineaAcl(A));
+  else if (!ok && !aclarable) { const B = ansAclaracion(v, hito, pedida); if (B) ev.push(ansLineaAcl(B) + ' · no cuenta: al mover la fecha se registró qué pasó'); }   // antes desaparecía sin decirlo
   if (!ok) ev.push(...ansNovedades(v, dev ? /devoluc|vacio|patio|cita/ : /./).slice(-4));
   const mov = d ? ` · movió: ${r === SIN_HISTORIAL ? 'sin registro (antes del 30-oct)' : r === 'Sin causa' ? 'sin causa' : r}${d.plan !== pedida && !dev ? ` (original ${fd(d.plan)})` : ''}` : '';
+  // 11-dic (6), lo que faltaba para entender la falla: la cita del paso si no es la fecha pedida, y la fecha original que no puede ser (quedó
+  // antes que la de un paso anterior: una tirilla o una fecha mal puesta la fijó). La entrega de documentos IMPO no cuenta: es de Reckitt
+  const cita = ansD10(campos.filter(k => /^cita/.test(k)).map(k => v[k]).find(x => ANS_ISO.test(x || '')) || '');
+  const antes = !ok && !dev && pedida === plan && ANS_ISO.test(v[def[1]] || '') ? (HITOS_PLAN[v.operacion] || []).slice(0, i).filter(h => h[0] !== 'Entrega documentos' && ansD10(v[h[1]]) > plan).pop() : null;
   // ex (revisión 11-dic): el cambio de Reckitt o del tercero que fijó la fecha pedida; ⚖️ ANS conjunto mide con él cuánto tiempo tuvo ETP.
   // Revisión 11-dic (2): solo si de verdad la fijó (en la devolución, si la fecha nueva pasa el límite; si no, la fijó la ruta), y propio =
   // ETP la atrasó por su cuenta después (su falla sigue siendo suya aunque el aviso haya sido corto)
-  return {v, hito, ok, seg, falla, cumple, op, aclarable, acl: A, extra: op ? 0 : ansExtraPlan(v), pedida, real, ev, ex: porEx && (!dev || nueva > lim) ? ex : null, propio,
-    txt: `${dev ? (pedida === ansD10(v.fechaLimite) ? 'fecha límite' : 'fecha nueva (límite ' + fd(v.fechaLimite) + ')') : 'pedido para'} ${fd(pedida)} · ${hecho ? 'hecho ' + fd(real) : 'sin hacer'}${mov}`};
+  return {v, hito, ok, seg, falla, cumple, op, aclarable, acl: A, extra: op ? 0 : ansExtraPlan(v), pedida, real, ev, ex: porEx && (!dev || nueva > lim) ? ex : null, propio: propio && !(A && cumple),
+    sinMotivo, porConf, detEtp: sinMotivo ? String(atrasoEtp.detalle || '').trim() : '',
+    txt: `${dev ? (pedida === ansD10(v.fechaLimite) ? 'fecha límite' : 'fecha nueva (límite ' + fd(v.fechaLimite) + ')') : 'pedido para'} ${fd(pedida)} · ${hecho ? 'hecho ' + fd(real) : sinConf ? `tiene la fecha ${fd(sinConf)} sin confirmar` : 'sin hacer'}${!ok && cita && cita !== pedida ? ` · cita ${fd(cita)}` : ''}${mov}${
+      antes ? ` · revise la fecha original: quedó antes que ${ansMin(antes[0])} (${fd(v[antes[1]])})` : ''}`};
 }// tramos de una barra, el primero «en el plan» / «a tiempo» y los demás de mayor a menor (Pareto)
 function ansTramos(items, campo){
   const c = {}; items.forEach(x => { const k = campo === 'f' ? x.falla : x.seg; c[k] = (c[k] || 0) + 1; });
@@ -12237,7 +12263,8 @@ function ansTramos(items, campo){
   const orden = k => k === pri ? 0 : (campo === 'f' ? ANS_CUMPLE.includes(k) : k === 'adelanto') ? 1 : 2;
   return Object.entries(c).map(([k, n]) => ({k, n, t: ansTramo(campo, k)})).sort((a, b) => orden(a.k) - orden(b.k) || b.n - a.n);
 }
-function ansCumplimiento(lista){
+// E (11-dic (6), rapidez): las etapas ya calculadas (ansEtapas); son los mismos pasos y antes se recorrían dos veces
+function ansCumplimiento(lista, E){
   return ANS_METRICAS.filter(m => !m.op || !ANS.op || m.op === ANS.op).map(m => {
     let items = [];
     if (m.tipo === 'fac') lista.filter(ansVale).forEach(v => {
@@ -12245,15 +12272,22 @@ function ansCumplimiento(lista){
       const ok = f.dias <= ANS_FACT_DIAS;
       items.push({v, ok, cumple: ok, op: ok, falla: ok ? 'ok' : 'etp', txt: `terminó ${fd(fechaFinTransporte(v))} · factura ${fd(v.fechaFactura)} · ${ansPl(f.dias, 'día')}`, ev: []});
     });
+    else if (E) items = ((E.find(g => g.op === m.op) || {filas: []}).filas.find(f => f.hito === m.hito) || {items: []}).items;
     else { const i = HITOS_PLAN[m.op].findIndex(h => h[0] === m.hito);
       items = lista.filter(v => ansVale(v) && v.operacion === m.op).map(v => ansPasoViaje(v, i, m.tipo === 'dev')).filter(Boolean); }
     return {...m, ...ansCuenta(items)};
   });
 }
 // ok = ETP cumplió su parte (el % del ANS); enPlan = en la fecha original (Operación); extra = extracostos de plan roto en los que no
-// fueron en la original; aclarar = los que bajan el % de ETP sin causa (se pueden aclarar)
+// fueron en la original; aclarar = los que bajan el % de ETP y faltan por aclarar (ansPorAclarar)
+const ansPorAclarar = x => !x.cumple && x.aclarable && !x.acl;
+// qué le falta: 'causa' (nadie la registró), 'motivo' (ETP la registró como suya sin decir qué pasó) o 'conf' (confirmar la fecha en el viaje)
+const ansFalta = x => !ansPorAclarar(x) ? '' : x.porConf ? 'conf' : x.sinMotivo ? 'motivo' : 'causa';
+const ANS_FALTA = {causa: ['sin causa', 'sin causa anotada'], motivo: ['falta decir qué pasó', 'de ETP sin decir qué pasó'], conf: ['falta confirmar la fecha', 'con la fecha por confirmar en el viaje']};
+const ansHasta = L => { const K = L.map(ansFalta), c = K.includes('conf'), q = K.includes('causa') || K.includes('motivo'); return 'hasta ' + [c && 'confirmar la fecha', (q || !c) && 'decir qué pasó'].filter(Boolean).join(' o '); };
+const ansFaltan = L => Object.keys(ANS_FALTA).map(k => [k, L.filter(x => ansFalta(x) === k).length]).filter(x => x[1]);   // [[qué falta, cuántos]]
 const ansCuenta = items => ({items, n: items.length, ok: items.filter(x => x.cumple).length, enPlan: items.filter(x => x.op).length,
-  extra: items.filter(x => !x.op).reduce((s, x) => s + (x.extra || 0), 0), aclarar: items.filter(x => !x.cumple && x.aclarable && !x.acl).length});
+  extra: items.filter(x => !x.op).reduce((s, x) => s + (x.extra || 0), 0), aclarar: items.filter(ansPorAclarar).length});
 // «Por etapa: dónde se rompe el plan»: la misma medida en cada paso del viaje (sin la entrega de documentos IMPO, que es de Reckitt)
 function ansEtapas(lista){
   return (ANS.op ? [ANS.op] : ['EXPO', 'IMPO', 'NACIONAL']).map(op => ({op, filas: (HITOS_PLAN[op] || []).map(([hito], i) => {
@@ -12304,27 +12338,35 @@ function ansDiasPerdidos(lista){
   });
   // (a) los cambios de fecha que atrasan, por motivo; el viaje pierde por motivo lo del paso que más corrió
   lista.filter(ansVale).forEach(v => {
-    const porMot = {}, finales = v.operacion === 'IMPO' ? ['fechaCargue'] : ['fechaEntregaPuerto', 'citaIngreso'];
-    reprogsDe(v).filter(r => r.causa !== 'Corrección de dato' && ansEnPer(r.fecha)).forEach(r => {
+    const porMot = {}, aclP = {}, R = reprogsDe(v), finales = v.operacion === 'IMPO' ? ['fechaCargue'] : ['fechaEntregaPuerto', 'citaIngreso'];
+    R.filter(r => r.causa !== 'Corrección de dato' && ansEnPer(r.fecha)).forEach(r => {
       const d = dDias(r.antes, r.despues); if (d == null || d <= 0) return;
-      const resp = responsable(r.causa), m = motivoDe(r);
-      let k = resp === 'Entrapetrol' ? (m.k || 'etpAclarar') : /^Externo/.test(r.causa) ? 'externo' : resp === 'Terceros' || resp === 'Reckitt' ? m.k : 'aclarar';
-      if (!C[k]) k = 'aclarar';
-      // revisión 11-dic: un cambio sin causa de un paso ya aclarado va con la causa de la aclaración
-      let acl = null; if (k === 'aclarar') { const h = (HITOS_PLAN[v.operacion] || []).find(x => x[2].includes(r.campo)); acl = h && ansAclDePaso(v, h[0]); if (acl) k = ansKDeAcl(acl); }
+      const m = motivoDe(r), i = (HITOS_PLAN[v.operacion] || []).findIndex(x => x[2].includes(r.campo)), h = (HITOS_PLAN[v.operacion] || [])[i];
+      let k = ansCausaK(r); if (!C[k]) k = 'aclarar';
+      // revisión 11-dic: un cambio sin causa (11-dic (6): o de ETP sin decir qué pasó) de un paso ya aclarado va con la causa de la aclaración
+      const acl = ansAclDeCambio(v, r, R);
+      if (acl) { k = ansCausaK(acl); const p = aclP[i] = aclP[i] || {k, c: {}}; p.c[r.campo] = (p.c[r.campo] || 0) + d; }
       if (k === 'bodegajes' && medido.bodegajes.has(v.id) && ['fechaRetiro', 'citaRetiro'].includes(r.campo)) return;   // ya está en la espera medida (b)
       if (k === 'noRecibe' && medido.patio.has(v.id) && finales.includes(r.campo)) return;   // ya están los días del patio alterno (c)
-      const x = porMot[k] = porMot[k] || {campos: {}, ev: [], deducido: false};
-      x.campos[r.campo] = (x.campos[r.campo] || 0) + d; x.ev.push(ansLineaCambio(r)); if (acl && !x.ev.includes(ansLineaAcl(acl))) x.ev.push(ansLineaAcl(acl)); if (m.deducido && !acl) x.deducido = true;
+      const x = porMot[k] = porMot[k] || {campos: {}, ev: [], n: 0, deducido: false, pasos: new Set()};
+      if (h) x.pasos.add(h[0]); const c = x.campos[r.campo] = x.campos[r.campo] || {i, reg: 0, acl: false};
+      if (acl) c.acl = true; else c.reg += d; x.n++; x.ev.push(ansLineaCambio(r)); if (acl && !x.ev.includes(ansLineaAcl(acl))) x.ev.push(ansLineaAcl(acl)); if (m.deducido && !acl) x.deducido = true;
     });
-    Object.entries(porMot).forEach(([k, x]) => C[k].items.push({v, dias: Math.max(...Object.values(x.campos)), txt: `${ansPl(x.ev.length, 'cambio')} de fecha que atrasó`,
-      tag: x.deducido && !['etpAclarar', 'aclarar'].includes(k) ? ['motivo deducido del detalle', ''] : null, ev: x.ev, fuente: 'cambios'}));
+    // 11-dic (6): el mismo atraso corre varios pasos (el retiro y detrás el llenado). Aclarar nunca sube el total: en el orden del viaje, cada
+    // paso aclarado suma a su causa solo lo que pase de los anteriores (antes 4 días se volvían 8), y lo que sigue por aclarar en otro paso,
+    // solo lo que pase de lo aclarado. Lo registrado con su motivo al mover la fecha se cuenta como siempre
+    let tope = 0; const acum = {}; Object.keys(aclP).map(Number).sort((a, b) => a - b).forEach(i => { const p = aclP[i]; p.d = Math.max(...Object.values(p.c));
+      p.suma = acum[p.k] = (acum[p.k] || 0) + Math.max(0, p.d - tope); tope = Math.max(tope, p.d); });
+    const otros = i => Math.max(0, ...Object.keys(aclP).filter(j => +j !== i).map(j => aclP[j].d));
+    Object.entries(porMot).forEach(([k, x]) => { const pend = k === 'aclarar' || k === 'etpAclarar', dias = Math.max(...Object.values(x.campos).map(c => c.reg + (c.acl ? aclP[c.i].suma : 0) - (pend ? otros(c.i) : 0)));
+      if (dias > 0) C[k].items.push({v, pasos: [...x.pasos], dias, txt: ansPl(x.n, 'cambio de fecha que atrasó', 'cambios de fecha que atrasaron'),
+      tag: x.deducido && !['etpAclarar', 'aclarar'].includes(k) ? ['motivo deducido del detalle', ''] : null, ev: x.ev, fuente: 'cambios'}); });
     // un paso que se corrió sin ningún cambio registrado (después del 30-oct): por aclarar, salvo que una fuente medida ya cuente esos días
     const yaMedido = h => (h === 'Retiro en puerto' && medido.bodegajes.has(v.id)) || (h === 'Entrega en bodega' && (medido.espera.has(v.id) || medido.patio.has(v.id)))
       || (h === 'Entrega en puerto' && medido.patio.has(v.id));
     // revisión 11-dic: si el paso ya se aclaró, esos días van con la causa de la aclaración
     desviosPlan(v).filter(d => d.causa === 'Sin causa' && d.dias > 0 && ansEnPer(d.actual) && !yaMedido(d.hito)).forEach(d => { const A = ansAclDePaso(v, d.hito);
-      C[A ? ansKDeAcl(A) : 'aclarar'].items.push({v, dias: d.dias, txt: `${d.hito}: ${fd(d.plan)} → ${fd(d.actual)} sin causa registrada${A ? ' · aclarado' : ''}`, ev: A ? [ansLineaAcl(A)] : [], fuente: 'fechas'}); });
+      C[A ? ansCausaK(A) : 'aclarar'].items.push({v, pasos: [d.hito], dias: d.dias, txt: `${d.hito}: ${fd(d.plan)} → ${fd(d.actual)} sin causa registrada${A ? ' · aclarado' : ''}`, ev: A ? [ansLineaAcl(A)] : [], fuente: 'fechas'}); });
   });
   return Object.values(C).map(c => ({...c, items: c.items.sort((a, b) => b.dias - a.dias), dias: c.items.reduce((s, x) => s + x.dias, 0),
     viajes: new Set(c.items.map(x => x.v.id)).size, sigue: c.items.filter(x => x.sigue).length})).filter(c => c.items.length);
@@ -12543,7 +12585,7 @@ const ANS_CLAUSULAS = [
 const ANS_SUPUESTOS = [
   {k: 'docRetiro', mide: ['p:bodegajes', 't:doc'], txt: `Importación: retirar en puerto a más tardar ${ANS_DOC_RETIRO} días después de tener los documentos listos. El ANS no habla de días libres ni de bodegajes.`},
   {k: 'camino', mide: ['p:esperaDescargue'], txt: 'Días normales de camino del puerto a la bodega, para estimar la espera para descargar: Buenaventura → Cali / Yumbo 1, Buenaventura → otro destino 2, Cartagena 3.'}];
-const ANS_SIN_CLAUSULA = {'p:externo': 'El ANS no habla de paros, vías o clima.', 'p:etpAclarar': 'Hay que aclarar qué pasó para saber qué parte del ANS aplica.',
+const ANS_SIN_CLAUSULA = {'p:externo': 'El ANS no habla de paros, vías o clima.', 'p:otroEtp': 'Lo que pasó está en el comentario de cada viaje.', 'p:etpAclarar': 'Hay que aclarar qué pasó para saber qué parte del ANS aplica.',
   'p:aclarar': 'Hay que aclarar la causa para saber qué parte del ANS aplica.',
   'e:nacional': 'El ANS es de importaciones y exportaciones: no habla de los viajes nacionales.',
   't:parada': 'El ANS no pone tiempo para esta etapa (recoger, llenar, entregar o descargar): solo pide el tránsito promedio por ruta.'};
@@ -12572,11 +12614,11 @@ function htmlRefANS(clave){
 // el número que mide una cláusula, con su valor de ahora (botón a su detalle; sin viajes en el periodo, solo el nombre)
 function ansNumeroDe(D, ref){
   const [t, a] = ref.split(':');
-  if (t === 'c') { const m = D.C.find(x => x.k === a); return m ? {det: ref, l: `${m.t}: ${m.n ? ansPct(m.ok, m.n) + ' %' : 'sin pasos'}`} : null; }
+  if (t === 'c') { const m = D.C.find(x => x.k === a); return m ? {det: ref, l: `${m.t}: ${m.n ? ansPctTxt(m.ok, m.n) + ' %' : 'sin pasos'}`} : null; }
   if (t === 'p') { const c = D.P.find(x => x.k === a), n = ANS_CAUSAS.find(x => x[0] === a); return {det: c ? ref : '', l: `${n ? n[1] : a}: ${c ? c.dias + ' d' : '0 d'}`}; }
   if (t === 'b') return {ir: 'anTiempos', l: 'Tiempos por etapa'};
   if (t === 'e') { const f = (D.E || []).flatMap(g => g.filas).find(x => ANS_REF_ETAPA[x.hito] === ref);
-    return f ? {det: f.n ? `e:${f.op}:${f.i}` : '', l: `Por etapa · ${f.hito}: ${f.n ? ansPct(f.ok, f.n) + ' %' : 'sin pasos'}`} : null; }
+    return f ? {det: f.n ? `e:${f.op}:${f.i}` : '', l: `Por etapa · ${f.hito}: ${f.n ? ansPctTxt(f.ok, f.n) + ' %' : 'sin pasos'}`} : null; }
   return null;
 }
 // el correo con el ANS y sus cláusulas: cada una con el número que la mide (foco = la cláusula desde la que se llegó)
@@ -12633,7 +12675,7 @@ function montarANS(){
       // desde «Por qué no es 100 %» de la tarjeta: el formulario se abre en el detalle de ese % (11-dic)
       if (otraVista) { ANS.det = acl.dataset.anClave; ANS.volver = null; ANS.irAcl = true; }   // y la pantalla baja hasta el formulario (pintarANS)
       if (ANS.acl && ANS.acl.llave === x && ANS.acl.pedida === pedida) { pintarANS(); return; }   // ya está abierto: sigue con lo escrito
-      ANS.acl = ansConIni({llave: x, clave: acl.dataset.anClave, pedida, causa: A ? A.causa : '', motivo: A ? A.motivo : '', com: A ? A.comentario : '', resp: A ? A.respaldo : ''}); pintarANS(); return; }
+      ANS.acl = ansConIni({llave: x, clave: acl.dataset.anClave, pedida, causa: A ? A.causa : acl.dataset.anCausa || '', motivo: A ? A.motivo : '', com: A ? A.comentario : '', resp: A ? A.respaldo : ''}); pintarANS(); return; }
     if ((ac || am || e.target.closest('[data-an-acl-no], [data-an-acl-si]')) && ANS.acl && ANS.acl.guardando) return;   // revisión 11-dic: guardando
     if (ac && ANS.acl) { ANS.acl.causa = ANS.acl.causa === ac.dataset.anAclCausa ? '' : ac.dataset.anAclCausa; ANS.acl.motivo = ''; pintarANS(); return; }
     if (am && ANS.acl) { ANS.acl.motivo = ANS.acl.motivo === am.dataset.anAclMot ? '' : am.dataset.anAclMot; pintarANS(); return; }
@@ -12688,14 +12730,23 @@ function cerrarANS(){ $('#v-ans')?.classList.add('hidden'); ANS.det = null; ANS.
 function ansSoltarFondo(id){
   if (![...document.querySelectorAll('.kl-capa, .lv-capa, #v-kpis, #v-kc, #v-logxia')].some(x => x.id !== id && !x.classList.contains('hidden'))) document.body.classList.remove('lv-abierta'); }
 function salirANS(){ if (location.hash === '#ans') history.back(); else cerrarANS(); }
-function abrirANS(){ if (window.MODO_CLIENTE) return; ANS.pf = ''; ANS.pq = ''; ANS.pk = ''; ANS.ptVolver = false; ANS.det = null; ANS.volver = null; ANS.acl = null; ANS.caso = null; ANS.casoAcl = null; $('#v-ans').classList.remove('hidden'); document.body.classList.add('lv-abierta'); $('#v-ans').scrollTop = 0;
+function abrirANS(){ if (window.MODO_CLIENTE) return; ANS_D = null; ANS.pf = ''; ANS.pq = ''; ANS.pk = ''; ANS.ptVolver = false; ANS.det = null; ANS.volver = null; ANS.acl = null; ANS.caso = null; ANS.casoAcl = null; $('#v-ans').classList.remove('hidden'); document.body.classList.add('lv-abierta'); $('#v-ans').scrollTop = 0;
   try { if (location.hash !== '#ans') history.pushState(null, '', '#ans'); } catch (e) {}   // sin dirección propia (p. ej. una copia de prueba) no hay historial: se pinta igual
   pintarANS(); }
 // el tablero se volvió a pintar (llegaron datos nuevos): si la pantalla está abierta, se pinta con ellos (inicio.js render)
-function refrescarANS(){ if ($('#v-ans') && !$('#v-ans').classList.contains('hidden')) pintarANS(); }
+function refrescarANS(){ ANS_D = null; if ($('#v-ans') && !$('#v-ans').classList.contains('hidden')) pintarANS(); }
 
 const ansColor = (p, meta) => p == null ? 'an-gris' : p >= (meta || ANS_META) ? 'an-ok' : p >= 90 ? 'an-med' : 'an-mal';
-function ansDatos(){ return {C: ansCumplimiento(viajes), E: ansEtapas(viajes), P: ansDiasPerdidos(viajes), T: ansTiempos(viajes)}; }
+// 11-dic (6), rapidez: lo medido se guarda mientras no cambie nada de lo que usa (elegir una causa, abrir un detalle o «Volver» ya no vuelven
+// a medir todos los viajes). Un viaje guardado cambia en su mismo objeto y la llave no lo nota: refrescarANS (inicio.js render) y abrirANS
+// la borran. ⚖️ ANS conjunto usa la misma llave
+const ansLlave = () => { const k = [ANS.op, ANS.per, HOY, window.VERSION_DATOS, typeof viajes !== 'undefined' ? viajes : null, window.ACLARACIONES, window.NOVEDADES, window.BITACORA, window.GPS_PARADAS];
+  return k.concat(k.map(x => Array.isArray(x) ? x.length : -1)); };
+const ansMismaLlave = (a, b) => a.every((x, i) => x === b[i]);
+let ANS_D = null;
+function ansDatos(){ const k = ansLlave(); if (ANS_D && ansMismaLlave(k, ANS_D.k)) return ANS_D.D;
+  const E = ansEtapas(viajes), D = {C: ansCumplimiento(viajes, E), E, P: ansDiasPerdidos(viajes), T: ansTiempos(viajes)};
+  ANS_D = {k, D}; return D; }
 function pintarANS(){
   if (!$('#anCuerpo')) return;
   $('#anOp').querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.anOp === ANS.op));
@@ -12706,8 +12757,11 @@ function pintarANS(){
   // revisión 11-dic: un repintado (datos nuevos, GPS, cada 5 min) mientras se escribe en «Aclarar la causa» no quita el cursor
   // (11-dic: también en los formularios de casos)
   const act = document.activeElement, idF = act && /^an(Acl|Caso|CAcl|PtQ|Pt-|Pf-)/.test(act.id || '') ? act.id : '', sel = idF ? [act.selectionStart, act.selectionEnd] : null;
-  ANS_D_PINTANDO = D;
-  try { $('#anCuerpo').innerHTML = ANS.det ? htmlDetalleANS(D, ANS.det) : htmlPuntosANS(D) + htmlBloque1ANS(D.C) + htmlCasosANS() + htmlEtapasANS(D.E) + htmlBloque2ANS(D.P) + htmlBloque3ANS(D.T); } finally { ANS_D_PINTANDO = null; }
+  $('#anCuerpo').innerHTML = ANS.det ? htmlDetalleANS(D, ANS.det) : htmlPuntosANS(D) + htmlBloque1ANS(D.C) + htmlCasosANS() + htmlEtapasANS(D.E) + htmlBloque2ANS(D.P) + htmlBloque3ANS(D.T);
+  // 11-dic (6): si el paso que se estaba aclarando ya no está en la lista (se confirmó la fecha, otro lo aclaró), el formulario se cierra y lo
+  // dice: quedaba abierto sin verse y no dejaba salir ni cambiar de vista
+  if (ANS.acl && !ANS.acl.guardando && !String($('#anCuerpo').innerHTML).includes('data-an-acl-no')) { const esc = ansFormEscrito(ANS.acl); ANS.acl = null;
+    if (esc) toast('Ese paso ya no está en esta lista: «Aclarar la causa» se cerró sin guardar'); }
   if (idF) { const n = document.getElementById(idF); if (n) { n.focus({preventScroll: true}); try { n.setSelectionRange(sel[0], sel[1]); } catch (e) {} } }
   // revisión 11-dic: desde «Por qué no es 100 %» de la tarjeta, la pantalla baja hasta el formulario abierto
   if (ANS.irAcl) { ANS.irAcl = false; document.querySelector('#v-ans .an-it-acl')?.scrollIntoView({block: 'center'}); }
@@ -12742,32 +12796,36 @@ function ansPista(x){
   if (n) return `en la novedad del ${fd(ansD10(n.fecha))}: «${corta(n.texto)}»`;
   return vale(x.v.observacion) ? `en la observación del viaje: «${corta(x.v.observacion)}»` : ''; }
 // el mismo orden en la tarjeta y en «Qué baja el %»: sin causa primero, luego lo de ETP, de la fecha pedida más nueva a la más vieja
-const ansOrdenQueBaja = (x, y) => (y.aclarable && !y.acl) - (x.aclarable && !x.acl) || x.cumple - y.cumple || String(y.pedida).localeCompare(String(x.pedida));
+const ansOrdenQueBaja = (x, y) => ansPorAclarar(y) - ansPorAclarar(x) || x.cumple - y.cumple || String(y.pedida).localeCompare(String(x.pedida));
 // qué pasó según quien lo registró: la aclaración (su motivo y comentario) o el motivo de ETP al mover la fecha; nunca el de otro
 function ansMotivoPaso(x){
   if (x.acl) return `${x.acl.motivo ? nombreMotivo(x.acl.motivo) : x.acl.causa}${x.acl.comentario ? ': ' + String(x.acl.comentario).slice(0, 80) : ''}`;
-  const s = x.seg && ansSeg(x.seg); return s && s[2] === 'Entrapetrol' && x.seg !== 'etpAclarar' ? s[0] : ''; }
+  const s = x.seg && ansSeg(x.seg); return x.detEtp ? `se registró «${x.detEtp.slice(0, 80)}»` : s && s[2] === 'Entrapetrol' && x.seg !== 'etpAclarar' ? s[0] : ''; }
 const ANS_PORQUE_MAX = 6;
-const ansSinCausa = x => x.aclarable && !x.acl;
+// el botón «Aclarar la causa» de un paso, uno solo para la tarjeta y los detalles (clave: el número cuyo % cambia; txt: otro texto). Lo que ETP
+// registró sin motivo abre con su causa puesta: solo falta decir qué pasó
+const htmlBtnAclarar = (x, clave, txt) => `<button type="button" class="btn${x.acl || x.porConf ? '' : ' primary'}" data-an-aclarar="${esc(x.v.id + '|' + x.hito)}" data-an-clave="${esc(clave)}" data-an-pedida="${esc(x.pedida || '')}"${
+  x.sinMotivo && !x.acl ? ' data-an-causa="Transportadora (Entrapetrol)"' : ''}${ansServidorAclara() ? '' : ' disabled title="Se activa cuando se instale el servidor nuevo"'}>${txt || (x.acl ? 'Cambiar la aclaración' : 'Aclarar la causa')}</button>`;
+const htmlBtnAbrir = (id, x) => `<button type="button" class="btn${x && x.porConf ? ' primary' : ''}" data-an-abrir="${esc(id)}">${x && x.porConf ? 'Confirmar en el viaje' : 'Abrir el viaje'}</button>`;
 function htmlPorQueANS(m, clave){
   const L = m.items.filter(x => !x.cumple);
   if (!L.length) return `<div class="an-pq ok"><b>ETP 100 %:</b> todos los solicitados cumplieron su parte.</div>`;
-  const sin = L.filter(ansSinCausa).length, cosa = n => m.tipo === 'dev' ? (n === 1 ? 'vacío' : 'vacíos') : (n === 1 ? 'paso' : 'pasos');
+  const F = ansFaltan(L), sin = F.reduce((s, f) => s + f[1], 0), cosa = n => m.tipo === 'dev' ? (n === 1 ? 'vacío' : 'vacíos') : (n === 1 ? 'paso' : 'pasos');
   const orden = L.slice().sort(ansOrdenQueBaja);
-  const partes = [sin && `${sin} sin causa anotada (cuenta${sin === 1 ? '' : 'n'} contra ETP hasta aclarar qué pasó)`, L.length - sin && `${L.length - sin} de ETP`].filter(Boolean).join(' · ');
+  const partes = [...F.map(([k, n]) => `${n} ${ANS_FALTA[k][1]}`), L.length - sin && `${L.length - sin} de ETP, con su motivo`].filter(Boolean).join(' · ') + (sin ? ` · ${sin === L.length ? (sin === 1 ? 'cuenta' : 'cuentan') : `${sin} por aclarar ${sin === 1 ? 'cuenta' : 'cuentan'}`} contra ETP ${ansHasta(L)}` : '');
   const kE = `${clave}:k-etp`;
   return `<div class="an-pq"><div class="an-pq-t"><b>Por qué no es 100 %:</b> ${L.length} de ${m.n} ${cosa(m.n)} no ${L.length === 1 ? 'cumplió' : 'cumplieron'} · ${partes}</div>
-    ${orden.slice(0, ANS_PORQUE_MAX).map(x => { const tag = ansTagPaso(x), pista = ansPista(x), puede = ansSinCausa(x);
+    ${orden.slice(0, ANS_PORQUE_MAX).map(x => { const tag = ansTagPaso(x), pista = ansPista(x);
       const mot = ansMotivoPaso(x);
       return `<div class="an-pq-it"><div><b>${esc(x.v.id)}</b> · ${esc(kcRef(x.v))} <span class="an-tag ${tag[1]}">${esc(tag[0])}</span>${mot ? ` <span class="an-nota">${esc(mot)}</span>` : ''}
         <div class="an-nota">${esc(x.txt || '')}${pista ? ` · <span class="an-pista">pista ${esc(pista)}</span>` : ''}</div></div>
-        <span class="an-bts">${puede ? `<button type="button" class="btn primary" data-an-aclarar="${esc(x.v.id + '|' + x.hito)}" data-an-clave="${esc(kE)}" data-an-pedida="${esc(x.pedida || '')}"${ansServidorAclara() ? '' : ' disabled title="Se activa cuando se instale el servidor nuevo"'}>Aclarar la causa</button>` : ''}<button type="button" class="btn" data-an-abrir="${esc(x.v.id)}">Abrir el viaje</button></span></div>`; }).join('')}
+        <span class="an-bts">${ansPorAclarar(x) ? htmlBtnAclarar(x, kE) : ''}${htmlBtnAbrir(x.v.id, x)}</span></div>`; }).join('')}
     ${L.length > ANS_PORQUE_MAX ? `<button type="button" class="an-lnk" data-an-det="${esc(kE)}">Ver los ${L.length}, con su evidencia</button>` : `<button type="button" class="an-lnk" data-an-det="${esc(kE)}">Ver con su evidencia (correos y novedades)</button>`}</div>`;
 }
 // los dos KPIs de una tarjeta (11-dic, «un indicador de la operación… y el de ETP porque cumplió con su parte»): Operación = en la fecha
 // original; ETP = cumplió su parte (el del ANS, con su meta). Cada uno abre lo que lo baja, con su comentario y «Aclarar la causa»
 function htmlKpisANS(m, clave){
-  const pe = ansPct(m.ok, m.n), po = ansPct(m.enPlan, m.n), re = m.ok / m.n * 100, ro = m.enPlan / m.n * 100;
+  const pe = ansPctTxt(m.ok, m.n), po = ansPct(m.enPlan, m.n), re = m.ok / m.n * 100, ro = m.enPlan / m.n * 100;
   return `<div class="an-kpis">
     <button type="button" class="an-kpi" data-an-det="${clave}:k-op" title="Clic: lo que no se hizo ${m.tipo === 'dev' ? 'a más tardar en la fecha límite' : 'en la fecha original'}">
       <span class="l">Operación</span><b class="${ansColor(ro)}">${po} %</b><small>${m.enPlan} de ${m.n} ${m.tipo === 'dev' ? 'a más tardar en la fecha límite' : 'en la fecha original'}</small>
@@ -12780,7 +12838,7 @@ function htmlBloque1ANS(C){
   const ind = C.filter(m => m.tipo !== 'fac'), fac = C.find(m => m.tipo === 'fac');
   return `<div class="an-blq"><h3>Cumplimiento del ANS: lo que responde ETP</h3>
     <p class="an-nota">Sobre lo solicitado: los pasos cuya fecha pedida cae en el periodo y ya venció o ya se hizo (lo de hoy en adelante todavía no cuenta; lo hecho antes de la fecha pedida, en el periodo en que se hizo). La fecha pedida es la original o, si Reckitt o un tercero la movió, la nueva. Clic en cualquier tramo: sus viajes.</p>
-    ${ind.map(m => { const p = ansPct(m.ok, m.n), cl = ansClausulasDe('c:' + m.k).find(c => c.corto), clave = 'c:' + m.k;
+    ${ind.map(m => { const p = ansPctTxt(m.ok, m.n), cl = ansClausulasDe('c:' + m.k).find(c => c.corto), clave = 'c:' + m.k;
       const pf = m.items.filter(x => !x.cumple).length;
       return `<div class="an-ind"><div class="an-ind-cab"><div><b>${esc(m.t)}</b>${m.s ? ` <span class="an-nota">· ${esc(m.s)}</span>` : ''}<div class="an-nota" style="margin:2px 0 0">${esc(m.q)}</div>
           ${cl ? `<button type="button" class="an-lnk an-cita" data-an-det="a:${cl.k}">📄 ANS · ${esc(cl.sec)}: «${esc(cl.txt.replace(/\s*\[[^\]]*\]\s*$/, ''))}»</button>` : ''}</div>
@@ -12790,12 +12848,12 @@ function htmlBloque1ANS(C){
       <div class="an-fila"><span>2 · ¿Cumplió ETP?</span>${htmlBarraANS(m.items, 'f', clave)}<span class="n">${m.ok} de ${m.n}</span></div>
       <div class="an-fila"><span>3 · ¿Por qué cambió el plan?</span>${htmlBarraANS(m.items, 's', clave)}<span class="n">${m.n}</span></div>
       ${htmlLeyendaANS(m.items, 's', clave)}
-      <div class="an-cuenta"><b>Cómo salen:</b> <b>ETP ${p} %</b> = ${m.ok} que cumplieron su parte ÷ ${m.n} solicitado${m.n === 1 ? '' : 's'} (a tiempo, o no se cumplió por Reckitt o un tercero y quedó aclarado).${pf ? ` Lo bajan ${ansPl(pf, m.tipo === 'dev' ? 'vacío' : 'paso')}: ${ansTramos(m.items.filter(x => !x.cumple), 'f').map(s => `${s.n} ${s.k === 'vencido' && s.n !== 1 ? 'vencidos sin hacer' : ansMin(s.t[0])}`).join(', ')}${m.aclarar ? `; ${m.aclarar === 1 ? 'el que no tiene causa cuenta' : `los ${m.aclarar} sin causa cuentan`} en contra hasta aclararlo${m.aclarar === 1 ? '' : 's'}` : ''}.` : ''}
+      <div class="an-cuenta"><b>Cómo salen:</b> <b>ETP ${p} %</b> = ${m.ok} que cumplieron su parte ÷ ${m.n} solicitado${m.n === 1 ? '' : 's'} (a tiempo, o no se cumplió por Reckitt o un tercero y quedó aclarado).${pf ? ` Lo bajan ${ansPl(pf, m.tipo === 'dev' ? 'vacío' : 'paso')}: ${ansTramos(m.items.filter(x => !x.cumple), 'f').map(s => `${s.n} ${s.k === 'vencido' && s.n !== 1 ? 'vencidos sin hacer' : ansMin(s.t[0])}`).join(', ')}${m.aclarar ? `; ${m.aclarar === 1 ? 'el que falta por aclarar cuenta' : `los ${m.aclarar} que faltan por aclarar cuentan`} en contra ${ansHasta(m.items)}` : ''}.` : ''}
         <b>Operación ${ansPct(m.enPlan, m.n)} %</b> = ${m.enPlan} hecho${m.enPlan === 1 ? '' : 's'} ${m.tipo === 'dev' ? 'a más tardar en la fecha límite' : 'en la fecha original'} ÷ ${m.n}, la mueva quien la mueva${m.extra ? `; los que no, con ${ansPesos(m.extra)} de extracostos de plan roto (esperas, urbano, citas, almacenaje)` : ''}.
         ${m.tipo === 'dev' ? `ETP se mide contra ${ANS_LIMITE_DEV}; si Reckitt o un tercero corrió la devolución más allá (sin citas, pagos, bodega de paso), contra la fecha nueva. Rojo liso: ETP corrió la fecha; rayado: venció sin hacerse.` : 'Que Reckitt o un tercero cambie el plan (morado, ámbar) no es falla de ETP: el paso se mide contra la fecha nueva. Rojo liso: ETP corrió la fecha; rayado: venció sin hacerse (en la barra 3, sin que nadie moviera la fecha); verde claro: se movió y aun así se cumplió.'} Clic en cada %: lo que lo baja.</div>`
       : `<div class="kl-vacio">Sin pasos solicitados que ya hayan vencido en el periodo.</div>`}</div>`; }).join('')}
-    <div class="an-cifras">${fac ? (() => { const p = ansPct(fac.ok, fac.n);
-      return `<button type="button" class="an-c" data-an-det="c:fac"><span class="l">${esc(fac.t)} · ${esc(fac.s)}</span><b class="${ansColor(fac.n ? fac.ok / fac.n * 100 : null)}">${p == null ? '—' : p + ' %'}</b>
+    <div class="an-cifras">${fac ? (() => { const p = ansPctTxt(fac.ok, fac.n);
+      return `<button type="button" class="an-c" data-an-det="c:fac"><span class="l">${esc(fac.t)} · ${esc(fac.s)}</span><b class="${ansColor(fac.n ? fac.ok / fac.n * 100 : null)}">${fac.n ? p + ' %' : p}</b>
         <small>${fac.n ? `${fac.ok} de ${fac.n} facturados en el periodo` : 'sin facturas en el periodo'}</small>${ansCortoDe('c:fac')}</button>`; })() : ''}
       ${(() => { const L = ansCasosDe(ANS_RECHAZOS_DOCS), q = ansCuentaCasos(L), dev = L.filter(c => c.clausula === 'rechazos').length;   // 11-dic: se llevan con casos (ANS versión 2)
         return `<button type="button" class="an-c" data-an-det="a:rechazos"><span class="l">Rechazos e inconsistencias documentales · vehículos devueltos y documentos errados</span><b class="${q.contra ? 'an-mal' : 'an-gris'}" style="font-size:15px">${q.n ? ansPl(q.n, 'caso') : 'Sin casos'}</b>
@@ -12807,7 +12865,7 @@ function htmlEtapasANS(E){
   return `<div class="an-blq"><h3>Por etapa: dónde se rompe el plan</h3>
     <p class="an-nota">La misma medida en cada paso del viaje: a tiempo contra la fecha pedida, y quién movió el plan (mismos colores). Clic en un paso o en un tramo: sus viajes.</p>
     ${E.map(g => `<div class="an-ruta">${esc(g.op === 'NACIONAL' ? 'Nacional' : g.op)}</div>
-      ${g.filas.map(f => { const clave = `e:${g.op}:${f.i}`, p = ansPct(f.ok, f.n);
+      ${g.filas.map(f => { const clave = `e:${g.op}:${f.i}`, p = ansPctTxt(f.ok, f.n);
         return `<div class="an-fila"><button type="button" class="an-lnk" data-an-det="${clave}">${esc(f.hito)}</button>${f.n ? htmlBarraANS(f.items, 's', clave, true) : '<span class="an-nota" style="margin:0">sin pasos solicitados en el periodo</span>'}
           ${f.n ? `<button type="button" class="n an-lnk ${ansColor(f.ok / f.n * 100)}" data-an-det="${clave}:k-etp" title="ETP: cumplió su parte · clic: lo que lo baja">${p} % <small class="an-nota">${f.ok}/${f.n}</small></button>` : '<span class="n an-gris">—</span>'}</div>`; }).join('')}`).join('')}
     <div class="an-leyc" style="margin-left:0">${[['ok', 'En la fecha original'], ['adelanto', 'Se movió y aun así se cumplió'], ['Reckitt', 'Reckitt cambió el plan'], ['Terceros', 'Patio, puerto o naviera'], ['Entrapetrol', 'ETP corrió la fecha'], ['vencido', 'Sin mover la fecha y no se cumplió'], ['registro', 'Sin registro'], ['aclarar', 'Movida sin causa: por aclarar']]
@@ -12848,19 +12906,20 @@ function htmlDetalleANS(D, clave){
     if (tr && !m.n) return ansDetSinPasos(m);
     if (tr && !L.length) return campo === 'k' ? ansDetNada(m, k) : ansDetTramoVacio(m, ansTramo(campo, k)[0]);
     if (campo === 'k') return htmlQueBajaANS(m, k, L, clave);
-    titulo = `${m.t}: ETP ${m.n ? ansPct(m.ok, m.n) + ' %' : '—'} (${m.ok} de ${m.n})${tr ? ` · ${ansTramo(campo, k)[0]}: ${L.length}` : ''}`;
-    como = m.tipo === 'fac' ? `Viajes facturados en el periodo: a tiempo si la factura salió en ${ANS_FACT_DIAS} días o menos desde que terminó el transporte (días calendario).`
+    titulo = `${m.t}: ETP ${m.n ? ansPctTxt(m.ok, m.n) + ' %' : '—'} (${m.ok} de ${m.n})${tr ? ` · ${ansTramo(campo, k)[0]}: ${L.length}` : ''}`;
+    como = m.tipo === 'fac' ? `Viajes facturados en el periodo: a tiempo si la factura salió en ${ANS_FACT_DIAS} días o menos desde que terminó el transporte (días calendario). Por qué se demoró no se registra. ⚖️ ANS conjunto usa el corte semanal y cuenta también lo vencido sin facturar: por eso puede dar otro %.`
       : m.tipo === 'dev' ? `Importaciones cuya fecha límite de devolución cae en el periodo y ya venció, o devueltas en el periodo antes de ella: a tiempo si se devolvió a más tardar en ${ANS_LIMITE_DEV}; no los 1 a 3 días por ruta del ANS. Si Reckitt o un tercero corrió la devolución más allá del límite (sin citas, pagos, bodega de paso), se mide contra la fecha nueva: no es falla de ETP.`
       : 'Solicitados = pasos cuya fecha pedida cae en el periodo y ya venció o ya se hizo. Lo hecho antes de la fecha pedida cuenta en el periodo en que se hizo. Fecha pedida = la original; si Reckitt, un tercero o un cambio sin registro (antes del 30-oct) la movió, la última que pidieron, aunque después ETP la haya ajustado. A tiempo = hecho a más tardar en esa fecha. Lo que solo movió ETP o se movió sin causa se mide contra la original.';
-    items = L.slice().sort((x, y) => x.cumple - y.cumple || x.ok - y.ok).map(x => ({...x, tag: ansTagPaso(x)})); }
+    items = L.slice().sort((x, y) => x.cumple - y.cumple || x.ok - y.ok).map(x => ({...x, tag: m.tipo === 'fac' && !x.ok ? ['facturado tarde', 'mal'] : ansTagPaso(x)})); }
   else if (tipo === 'p') { const c = D.P.find(x => x.k === a); if (!c) return ansDetVacio();
     titulo = `${c.t}: ${ansPl(c.viajes, 'viaje')} · ${c.dias} días`;
     como = {bodegajes: `Importaciones: días desde que los documentos están listos hasta el retiro en puerto, por encima de ${ANS_DOC_RETIRO}, menos lo que ya explica un cambio de la fecha de retiro de otra causa (ese va en su causa). Antes de que haya fecha de retiro esta espera no queda en ningún cambio de fecha; la evidencia son los correos y novedades de bodegajes, revalidación o ARIM.`,
       patioAlterno: 'Subviajes: el contenedor se bajó en un patio alterno porque el destino no recibía (motivo «Instrucción del cliente»). Días desde que se bajó hasta el urbano, o hasta hoy si sigue allí.',
       esperaDescargue: 'Importaciones: días del retiro en puerto a la entrega en bodega, menos los días normales de camino de la ruta (Buenaventura → Cali 1, Buenaventura → otro 2, Cartagena 3) y menos lo que ya explica un cambio de la fecha de entrega (ese va en su causa). Es un estimado; con GPS en la bodega se ve el tiempo real.',
-      aclarar: 'Fechas que se corrieron sin causa registrada. No se cuentan como falla de ETP ni de nadie hasta aclararlas.'}[c.k]
+      aclarar: 'Fechas que se corrieron sin causa registrada. Estos días no se le cargan a nadie todavía; el paso que no se cumplió sí cuenta contra ETP en su % hasta decir qué pasó.',
+      etpAclarar: 'Atrasos que ETP registró como suyos sin decir qué pasó. Al aclararlos, los días pasan a la causa que se elija; lo registrado queda en el viaje.'}[c.k]
       || 'Cambios de fecha que atrasaron el paso, con este motivo (el registrado o, en los anteriores al 10-dic, el que dice su detalle). Por viaje cuenta el paso que más corrió.';
-    items = c.items; }
+    items = c.items; if (c.k === 'aclarar' || c.k === 'etpAclarar') items = items.map(x => ({...x, bts: ansBtsDias(D, x)})); }   // 11-dic (6): antes no había cómo aclararlos desde aquí
   else if (tipo === 'a') return htmlCorreoANS(D, a);
   else if (tipo === 't') { const r = D.T.find(x => x.ruta === decodeURIComponent(a)), e = r && r.et.find(x => x.k === b);   // por el nombre de la ruta: el orden cambia con el periodo
     if (!e) return ansDetVacio();   // 11-dic: este «if» había quedado dentro del comentario de arriba
@@ -12869,33 +12928,39 @@ function htmlDetalleANS(D, clave){
     items = e.items.slice().sort((x, y) => (y.min ?? (y.dias ?? 0) * 1440) - (x.min ?? (x.dias ?? 0) * 1440)).map(x => ({...x, ev: []})); }
   return `<div class="an-blq"><h3>${esc(titulo)}</h3><p class="an-nota">${esc(como)}</p>${htmlRefANS(clave)}
     ${items.length ? items.map(x => htmlItemANS(x, tipo, clave)).join('') : '<div class="kl-vacio">Sin viajes.</div>'}
-    <p style="margin-top:12px"><button type="button" class="btn" data-an-cerrar-det="1">${ANS.volver ? '← Volver al ANS' : '← Volver a la pantalla ANS'}</button></p></div>`;
+    <p style="margin-top:12px">${ansVolverBtn()}</p></div>`;
 }
-const ansTagPaso = x => x.cumple ? (x.ok ? ['a tiempo', 'ok'] : [ansMin(ANS_FALLA[x.falla][0]), 'pa']) : x.falla ? [ansMin(ANS_FALLA[x.falla][0]) + (x.aclarable && !x.acl ? ' · sin causa' : ''), 'mal'] : ['tarde', 'mal'];
+// «Aclarar» en un renglón de días perdidos: los pasos del viaje que corrieron, los mismos de «Por etapa» (el formulario se abre allí, con su %)
+function ansBtsDias(D, x){ if (!x.pasos) return '';
+  const P = (D.E || []).filter(g => g.op === x.v.operacion).flatMap(g => g.filas).filter(f => x.pasos.includes(f.hito)).flatMap(f => f.items.filter(y => y.v.id === x.v.id).map(y => [y, `e:${f.op}:${f.i}:k-etp`]));
+  return P.filter(([y]) => ansPorAclarar(y)).map(([y, clave]) => htmlBtnAclarar(y, clave, `Aclarar ${esc(ansMin(y.hito))}`)).join('')
+    || `<span class="an-nota" style="margin:0">${P.some(([y]) => !y.cumple) ? 'el paso ya tiene registrado qué pasó' : 'no baja el % de ningún paso del periodo'}</span>`; }
+const ansTagPaso = x => { const f = ansFalta(x); return x.cumple ? (x.ok ? ['a tiempo', 'ok'] : [ansMin(ANS_FALLA[x.falla][0]), 'pa'])
+  : f === 'conf' ? [ANS_FALTA.conf[0], 'pa'] : x.falla ? [ansMin(ANS_FALLA[x.falla][0]) + (f ? ' · ' + ANS_FALTA[f][0] : ''), 'mal'] : ['tarde', 'mal']; };
 // un viaje del detalle: qué pasó, su evidencia, «Abrir el viaje» y, si se puede, «Aclarar la causa» (con su formulario debajo)
 function htmlItemANS(x, tipo, clave){
   const llave = x.hito ? `${x.v.id}|${x.hito}` : '', abierto = llave && ANS.acl && ANS.acl.llave === llave;
   const puede = llave && x.aclarable && !x.cumple || (llave && x.acl);
   return `<div class="an-it${abierto ? ' an-it-acl' : ''}"><div class="t"><b>${esc(x.v.id)}</b> · ${esc(kcRef(x.v))}${x.dias != null && tipo === 'p' ? ` · <b>${ansPl(x.dias, 'día')}</b>` : ''}${x.tag ? ` <span class="an-tag ${x.tag[1]}">${esc(x.tag[0])}</span>` : ''}
       <div class="an-nota" style="margin:2px 0 0">${esc(x.txt || '')}${x.extra && !x.op ? ` · extracostos de plan roto ${ansPesos(x.extra)}` : ''}</div></div>
-      <span class="an-bts">${puede && !abierto ? `<button type="button" class="btn${x.acl ? '' : ' primary'}" data-an-aclarar="${esc(llave)}" data-an-clave="${esc(clave)}" data-an-pedida="${esc(x.pedida || '')}"${ansServidorAclara() ? '' : ' disabled title="Se activa cuando se instale el servidor nuevo"'}>${x.acl ? 'Cambiar la aclaración' : 'Aclarar la causa'}</button>` : ''}
-      <button type="button" class="btn" data-an-abrir="${esc(x.abrir || x.v.id)}">Abrir el viaje</button></span>
+      <span class="an-bts">${puede && !abierto ? htmlBtnAclarar(x, clave) : ''}${x.bts || ''}
+      ${htmlBtnAbrir(x.abrir || x.v.id, x)}</span>
       ${x.ev && x.ev.length ? `<div class="ev">${esc(x.ev.slice(0, 7).join('\n'))}</div>` : ''}
       ${abierto ? htmlAclararANS(x, clave) : ''}</div>`;
 }
 // «Qué baja el %» (11-dic): los pasos que bajan el % de ETP o el de la operación, con el porqué de cada uno
 function htmlQueBajaANS(m, k, L, clave){
-  const etp = k === 'etp', pct = ansPct(etp ? m.ok : m.enPlan, m.n);
-  const de = t => L.filter(x => x.falla === t).length, sinCausa = L.filter(x => x.aclarable && !x.acl).length;
-  const resumen = etp ? `${m.n - m.ok} de ${m.n} · de ETP (registrado o aclarado): <b>${L.length - sinCausa}</b> · sin causa anotada: <b>${sinCausa}</b>${sinCausa ? ' (cuentan en contra hasta aclararlos)' : ''}`
+  const etp = k === 'etp', pct = etp ? ansPctTxt(m.ok, m.n) : ansPct(m.enPlan, m.n);
+  const F = Object.fromEntries(ansFaltan(L)), pend = L.filter(ansPorAclarar).length;
+  const resumen = etp ? `${m.n - m.ok} de ${m.n} · de ETP, con su motivo: <b>${L.length - pend}</b> · ${['causa', 'motivo', 'conf'].filter(k => k === 'causa' || F[k]).map(k => `${ANS_FALTA[k][1]}: <b>${F[k] || 0}</b>`).join(' · ')}${pend ? ` (${pend === 1 ? 'cuenta' : 'cuentan'} en contra ${ansHasta(L)})` : ''}`
     : `${m.n - m.enPlan} de ${m.n} no fueron ${m.tipo === 'dev' ? 'a más tardar en la fecha límite' : 'en la fecha original'}: por Reckitt o terceros <b>${L.filter(x => x.cumple && x.seg !== 'sinRegistro').length}</b>${L.some(x => x.cumple && x.seg === 'sinRegistro') ? ` · sin registro (antes del 30-oct) <b>${L.filter(x => x.cumple && x.seg === 'sinRegistro').length}</b>` : ''} · por ETP o sin causa <b>${L.filter(x => !x.cumple).length}</b>${m.extra ? ` · extracostos de plan roto <b>${ansPesos(m.extra)}</b>` : ''}`;
   const orden = L.slice().sort(ansOrdenQueBaja);
   return `<div class="an-blq"><h3>Qué baja el % de ${etp ? 'ETP' : 'la operación'} · ${esc(m.t)} <span class="${ansColor(etp ? m.ok / m.n * 100 : m.enPlan / m.n * 100)}">${pct} %</span></h3>
     <p class="an-nota">${resumen}.</p>
-    <p class="an-nota">${etp ? 'ETP cumplió su parte si lo hizo a tiempo contra la fecha pedida, o si no se cumplió por Reckitt o un tercero. Lo que no tiene causa cuenta en contra: «Aclarar la causa» dice qué pasó (no mueve fechas ni manda correo) y el % cambia al guardar.' : `Operación: hecho ${m.tipo === 'dev' ? 'a más tardar en la fecha límite' : 'en la fecha original'}, sin importar quién movió la fecha. Mide cuánto se cumple el plan y cuánto cuesta no cumplirlo; no es la calificación de ETP.`}</p>
+    <p class="an-nota">${etp ? 'ETP cumplió su parte si lo hizo a tiempo contra la fecha pedida, o si no se cumplió por Reckitt o un tercero. Lo que no tiene causa, o ETP registró sin decir qué pasó, cuenta en contra: «Aclarar la causa» lo dice (no mueve fechas ni manda correo) y el % cambia al guardar.' : `Operación: hecho ${m.tipo === 'dev' ? 'a más tardar en la fecha límite' : 'en la fecha original'}, sin importar quién movió la fecha. Mide cuánto se cumple el plan y cuánto cuesta no cumplirlo; no es la calificación de ETP.`}</p>
     ${htmlRefANS(clave)}
     ${orden.map(x => htmlItemANS({...x, tag: ansTagPaso(x)}, 'c', clave)).join('')}
-    <p style="margin-top:12px"><button type="button" class="btn" data-an-cerrar-det="1">${ANS.volver ? '← Volver al ANS' : '← Volver a la pantalla ANS'}</button></p></div>`;
+    <p style="margin-top:12px">${ansVolverBtn()}</p></div>`;
 }
 const ansVolverBtn = () => `<button type="button" class="btn" data-an-cerrar-det="1">${ANS.volver ? '← Volver al ANS' : '← Volver a la pantalla ANS'}</button>`;
 const ansDetSinPasos = m => `<div class="an-blq"><h3>${esc(m.t)}: —</h3><div class="kl-vacio">Sin pasos solicitados en el periodo elegido.</div>${ansVolverBtn()}</div>`;
@@ -12909,26 +12974,26 @@ const ANS_ACL_CAUSAS = () => CAUSAS_ELEGIR.filter(c => c[0] !== 'Corrección de 
 function htmlAclararANS(x, clave){
   const a = ANS.acl, r = a.causa ? responsable(a.causa) : '', mots = motivosDe(a.causa), sim = a.causa ? ansSimularAcl(x, clave) : null;
   const pideResp = r === 'Reckitt' || r === 'Terceros';
-  return `<div class="an-acl">
+  return `<div class="an-acl">${x.sinMotivo && !x.acl ? `
+    <div class="an-nota" style="margin:0">Se registró como de ETP${x.detEtp ? `: «${esc(x.detEtp.slice(0, 120))}»` : ', sin detalle'}. Falta decir qué pasó. Si no fue de ETP, elija de quién fue y con qué se prueba; lo registrado no se borra.</div>` : ''}
     <div class="an-acl-f"><span class="l">¿Por qué no se cumplió?</span><span>${ANS_ACL_CAUSAS().map(([c]) => `<button type="button" class="chip${c === a.causa ? ' on' : ''}" data-an-acl-causa="${esc(c)}">${esc(c)}</button>`).join('')}</span></div>
     ${mots.length ? `<div class="an-acl-f"><span class="l">¿Qué pasó exactamente?</span><span>${mots.map(([k, n]) => `<button type="button" class="chip${k === a.motivo ? ' on' : ''}" data-an-acl-mot="${esc(k)}">${esc(n)}</button>`).join('')}</span></div>` : ''}
     <div class="an-acl-f"><span class="l">Qué pasó</span><textarea id="anAclCom" rows="2" maxlength="500" placeholder="Ej: el patio solo dio cita para el 25; se pidió el 23">${esc(a.com || '')}</textarea></div>
     <div class="an-acl-f"><span class="l">Con qué se prueba${pideResp ? '' : ' (opcional)'}</span><input id="anAclResp" maxlength="200" value="${esc(a.resp || '')}" placeholder="Ej: correo del patio del 23-nov; novedad del viaje; llamada con…"></div>
-    <div class="an-acl-pie"><span class="an-nota" style="margin:0">Queda en el viaje con su nombre (novedad interna). No mueve fechas ni manda correo.${sim ? ` Al guardar: ETP <b>${sim.antes} % → ${sim.despues} %</b>${r === 'Entrapetrol' ? ' (queda como falla de ETP, con su motivo)' : ''}.` : ''}</span>
+    <div class="an-acl-pie"><span class="an-nota" style="margin:0">Queda en el viaje con su nombre (novedad interna). No mueve fechas ni manda correo, y cambia el % solo en 📏 ANS Reckitt y ⚖️ ANS conjunto.${sim ? ` Al guardar: ETP <b>${sim.antes} % → ${sim.despues} %</b>${r === 'Entrapetrol' ? ' (queda como falla de ETP, con su motivo)' : ''}.` : ''}</span>
       <span class="an-bts"><button type="button" class="btn" data-an-acl-no="1"${a.guardando ? ' disabled' : ''}>Cancelar</button><button type="button" class="btn primary" data-an-acl-si="1"${a.guardando ? ' disabled' : ''}>${a.guardando ? 'Guardando…' : 'Guardar la aclaración'}</button></span></div></div>`;
 }
 // el % de ETP del número abierto, antes y con la aclaración que se está escribiendo (sin guardarla)
 // 2.ª revisión 11-dic (rapidez): la aclaración solo cambia ESTE paso; el % de después es el de ahora quitando o sumando este paso (antes se
-// recalculaban dos veces todos los indicadores en cada clic). El de ahora sale de los datos del repintado en curso (ANS_D_PINTANDO).
-let ANS_D_PINTANDO = null;
+// recalculaban dos veces todos los indicadores en cada clic). El de ahora sale de lo ya medido (ansDatos).
 function ansSimularAcl(x, clave){
-  const m0 = ansMetricaDe(ANS_D_PINTANDO || {C: ansCumplimiento(viajes), E: ansEtapas(viajes)}, clave); if (!m0 || !m0.n) return null;
+  const m0 = ansMetricaDe(ansDatos(), clave); if (!m0 || !m0.n) return null;
   const i = (HITOS_PLAN[x.v.operacion] || []).findIndex(h => h[0] === x.hito); if (i < 0) return null;
   const paso = () => ansPasoViaje(x.v, i, x.hito === 'Devolución del vacío'), y0 = paso(); if (!y0) return null;
   const tmp = {viaje: x.v.id, hito: x.hito, pedida: x.pedida, causa: ANS.acl.causa, motivo: ANS.acl.motivo, comentario: '', fecha: '9999-12-31T23:59'};
   (window.ACLARACIONES = window.ACLARACIONES || []).push(tmp);
   try { const y1 = paso(), ok1 = m0.ok - (y0.cumple ? 1 : 0) + (y1 && y1.cumple ? 1 : 0);
-    return {antes: ansPct(m0.ok, m0.n), despues: ansPct(ok1, m0.n)}; }
+    return {antes: ansPctTxt(m0.ok, m0.n), despues: ansPctTxt(ok1, m0.n)}; }
   finally { const k = window.ACLARACIONES.indexOf(tmp); if (k >= 0) window.ACLARACIONES.splice(k, 1); }
 }// el indicador (c:) o la etapa (e:) de una clave del detalle
 function ansMetricaDe(D, clave){ const [t, a, b] = clave.split(':');
@@ -12953,7 +13018,7 @@ async function ansGuardarAclaracion(btn){
     : !com ? 'Escriba qué pasó' : (r === 'Reckitt' || r === 'Terceros') && !resp ? 'Diga con qué se prueba (correo, novedad, llamada)' : '';
   if (falta) { toast(falta); return; }
   const usuario = pedirUsuario(); if (!usuario) return;
-  const v = viajePorId(id), m0 = ansMetricaDe({C: ansCumplimiento(viajes), E: ansEtapas(viajes)}, a.clave);
+  const v = viajePorId(id), m0 = ansMetricaDe(ansDatos(), a.clave);
   // revisión 11-dic: mientras guarda, el formulario no cambia (otra aclaración distinta saldría con otro uid) y lo dice
   a.guardando = true; if (btn) { btn.disabled = true; btn.textContent = 'Guardando…'; }
   let j;
@@ -12969,11 +13034,11 @@ async function ansGuardarAclaracion(btn){
   window.ACLARACIONES = [...(window.ACLARACIONES || []), acl];
   if (j.novedad) window.NOVEDADES = [...(window.NOVEDADES || []), j.novedad];
   if (ANS.acl === a) ANS.acl = null;   // si mientras tanto se abrió otro formulario, ese sigue abierto
-  const m1 = ansMetricaDe({C: ansCumplimiento(viajes), E: ansEtapas(viajes)}, a.clave);
-  toast(`Aclaración guardada en ${v ? v.id : id}${m0 && m1 && m0.n ? ` · ETP ${ansPct(m0.ok, m0.n)} % → ${ansPct(m1.ok, m1.n)} %` : ''}`, 6000);
+  const m1 = ansMetricaDe(ansDatos(), a.clave);
+  toast(`Aclaración guardada en ${v ? v.id : id}${m0 && m1 && m0.n ? ` · ETP ${ansPctTxt(m0.ok, m0.n)} % → ${ansPctTxt(m1.ok, m1.n)} %` : ''}`, 6000);
   pintarANS();
 }
-const ansDetVacio = () => `<div class="an-blq"><div class="kl-vacio">Ese número ya no está en el periodo elegido.</div><button type="button" class="btn" data-an-cerrar-det="1">${ANS.volver ? '← Volver al ANS' : '← Volver a la pantalla ANS'}</button></div>`;
+const ansDetVacio = () => `<div class="an-blq"><div class="kl-vacio">Ese número ya no está en el periodo elegido.</div>${ansVolverBtn()}</div>`;
 /* ---------- casos del ANS en la pantalla (11-dic-2026, ANS versión 2, parte 2) ----------
  * Pedido: «a cada KPI ... midamosle algo»; para Conductores «agrega 2 ... y pon pendiente aclarar, de una tenemos correo de queja y de ayer
  * jueves 10 de dic hay una falla de pito reversa, para que el equipo explique». Maqueta aprobada: «Sí, constrúyela».
@@ -13169,7 +13234,9 @@ const ansPtDiasOp = (D, op, ...ks) => D.P.filter(x => ks.includes(x.k)).flatMap(
 function ansPtMetrica(m){ if (!m || m.op) return m; const I = m.items.filter(x => ansPtDeOp(x.v, '')); return {...m, n: I.length, ok: I.filter(x => x.cumple).length}; }
 const ansPtDias = (D, ...ks) => ansPtDiasOp(D, '', ...ks);
 const ansPtHay = (D, op) => [...D.T, ...D.E].some(x => ansPtDeOp({operacion: x.op}, op)) || D.P.some(x => x.items.some(i => ansPtDeOp(i.v, op)));   // ¿hay viajes de esa operación en lo elegido?
-const ansPtPct = (D, k) => { const m = D.C.find(x => x.k === k); return m && m.n ? ansPct(m.ok, m.n) : null; };
+const ansPtPct = (D, k) => { const m = D.C.find(x => x.k === k); return m && m.n ? ansPctTxt(m.ok, m.n) : null; };
+// 11-dic (6): los atrasos que ETP registró sin decir qué pasó podrían ser de este punto: se avisa, no se suman
+const ansPtSinDecir = (D, op) => { const d = ansPtDiasOp(D, op || '', 'etpAclarar'); return d ? ` (y ${ansDias(d)} de ETP sin decir qué pasó)` : ''; };
 // el dato de los que se miden en parte; '' = nada que medir
 const ANS_PUNTO_DATO = {
   transito: D => { const r = D.T.find(x => x.op !== 'NACIONAL' && x.et.some(e => e.k === 'via' && e.med != null)), e = r && r.et.find(x => x.k === 'via'); return e ? `${r.ruta}: ${e.usaGps ? ansHoras(e.med) : ansDias(e.med)} de camino (mediana)` : ''; },
@@ -13178,11 +13245,11 @@ const ANS_PUNTO_DATO = {
   llegadaPrimeraHoraSuelta: D => ANS_PUNTO_DATO.llegadaPrimeraHora(D),
   patios: D => `${ansDias(ansPtDias(D, 'sinCitas', 'patioNoEntrega', 'otroTerceros'))} perdidos por patio, puerto o naviera`,
   infoIngresoPuerto: () => 'El correo con el seguimiento sale a las 12 m y 5 p. m.',
-  varado: D => `${ansDias(ansPtDias(D, 'varado'))} perdidos por vehículo varado; falta la inspección`,
-  docsVehiculo: D => `${ansDias(ansPtDias(D, 'docsVehiculo'))} perdidos por documentos; falta la lista F.07.34`,
-  horario: D => `${ansDias(ansPtDias(D, 'conductor'))} perdidos por el conductor; falta la hora`,
-  confirmar: D => `${ansDias(ansPtDiasOp(D, 'EXPO', 'sinVehiculo', 'errorProg'))} perdidos por falta de vehículo; falta la hora`,
-  sobrecapacidad: D => `${ansDias(ansPtDias(D, 'sinVehiculo'))} perdidos por falta de vehículo; falta el aviso`,
+  varado: D => `${ansDias(ansPtDias(D, 'varado'))} perdidos por vehículo varado${ansPtSinDecir(D)}; falta la inspección`,
+  docsVehiculo: D => `${ansDias(ansPtDias(D, 'docsVehiculo'))} perdidos por documentos${ansPtSinDecir(D)}; falta la lista F.07.34`,
+  horario: D => `${ansDias(ansPtDias(D, 'conductor'))} perdidos por el conductor${ansPtSinDecir(D)}; falta la hora`,
+  confirmar: D => `${ansDias(ansPtDiasOp(D, 'EXPO', 'sinVehiculo', 'errorProg'))} perdidos por falta de vehículo${ansPtSinDecir(D, 'EXPO')}; falta la hora`,
+  sobrecapacidad: D => `${ansDias(ansPtDias(D, 'sinVehiculo'))} perdidos por falta de vehículo${ansPtSinDecir(D)}; falta el aviso`,
   capacidad: D => `${ansDias(ansPtDias(D, 'noRecibe', 'esperaDescargue', 'patioAlterno'))} perdidos porque el destino no recibió (Reckitt)`,
   programacion: D => `${ansDias(ansPtDiasOp(D, 'EXPO', 'programacion', 'noListo'))} que Reckitt movió el plan; falta cuándo confirmó ETP`,
   almacen: D => `${ansDias(ansPtDias(D, 'patioAlterno'))} en patio alterno porque el destino no recibió (Reckitt)`,
@@ -13204,8 +13271,8 @@ function ansPunto(c, D){
   const R = c.e === 'parcial' ? [] : c.mide.filter(r => /^[ce]:/.test(r));
   if (R.length) { const M = R.map(r => r[0] === 'c' ? ansPtMetrica(D.C.find(x => 'c:' + x.k === r)) : D.E.flatMap(g => g.filas).find(f => ANS_REF_ETAPA[f.hito] === r)).filter(m => m && m.n).sort((a, b) => a.ok / a.n - b.ok / b.n);
     if (!M.length) return es('vacio', 'Nada que medir', c.k === 'factura' ? `Sin facturas ${enLo}` : `Ningún paso con la fecha vencida ${enLo}`);
-    const m = M[0], x = m.ok / m.n * 100, ok = x >= ANS_META, r = Math.round(x);
-    return es(ok ? 'ok' : 'mal', `${!ok && r >= ANS_META ? ansNum(Math.floor(x * 10) / 10) : r} %`, c.k === 'plazoDev' ? `${m.ok} de ${m.n} contra la fecha límite, no los días del ANS`
+    const m = M[0], x = m.ok / m.n * 100, ok = x >= ANS_META;
+    return es(ok ? 'ok' : 'mal', `${ansPctNum(x)} %`, c.k === 'plazoDev' ? `${m.ok} de ${m.n} contra la fecha límite, no los días del ANS`
       : `${m.ok} de ${m.n} ${R.length > 1 || c.k === 'citas' ? `en «${m.t || m.hito}»` : m.n === 1 ? 'cumplió' : 'cumplieron'} · meta ${ANS_META} %${c.sec === 'Indicadores' ? '' : ' (nuestra)'}`); }
   const d = !ansPtHay(D, op) ? '' : ANS_PUNTO_DATO[c.k] ? ANS_PUNTO_DATO[c.k](D) : c.nota || '';
   return d ? es('parte', 'En parte', d) : es('vacio', 'Nada que medir');
@@ -13391,13 +13458,11 @@ function ans2RutaDev(v){ const t = minus(v.ciudadDevolucion || ''), o = ansCiuda
 const ANS2_RX_TIRILLA = /tirilla de (entrega|devoluci)|soporte de entrega/i;
 const ans2Tirilla = v => ansNovsDe(v.id).filter(n => n.tipo === 'Cambio' && n.origen === 'Sistema' && ANS2_RX_TIRILLA.test(n.texto || '')).map(n => ans2Iso(n.fecha)).filter(Boolean).sort()[0] || '';
 let A2_BASE = null;
-const ans2Llave = () => [ANS.op, ANS.per, HOY, window.VERSION_DATOS, typeof viajes !== 'undefined' ? viajes : null, window.ACLARACIONES, window.NOVEDADES, window.BITACORA, window.GPS_PARADAS];
 function ans2Base(){
-  const k = ans2Llave(), n = k.map(x => Array.isArray(x) ? x.length : -1);
-  if (A2_BASE && k.every((x, i) => x === A2_BASE.k[i] && n[i] === A2_BASE.n[i])) return A2_BASE;
+  const k = ansLlave(); if (A2_BASE && ansMismaLlave(k, A2_BASE.k)) return A2_BASE;   // la misma llave de 📏 ANS Reckitt (ans.js)
   const todos = typeof viajes !== 'undefined' ? viajes : [], C = ansCumplimiento(todos), de = m => ((C.find(x => x.k === m) || {}).items || []);
   const sub = new Map(todos.filter(s => s.padre && !ansCancelado(s)).map(s => [s.padre, s]));
-  A2_BASE = {k, n, P: ansDiasPerdidos(todos), memo: new Map(), pasos: Object.fromEntries(['col', 'ret', 'pto', 'dst'].map(m => [m, de(m).map(ans2Paso)])),
+  A2_BASE = {k, P: ansDiasPerdidos(todos), memo: new Map(), pasos: Object.fromEntries(['col', 'ret', 'pto', 'dst'].map(m => [m, de(m).map(ans2Paso)])),
     dev: todos.filter(v => ansVale(v) && v.operacion === 'IMPO' && !esLCL(v)).map(v => ({v, ent: ans2Entrega(v, sub.get(v.id)), ruta: ans2RutaDev(v), aviso: ans2Aviso(v, 'Devolución del vacío')})),
     fac: todos.filter(ansVale).map(v => ({v, fin: ans2Iso(fechaFinTransporte(v)), fact: ans2Iso(v.fechaFactura), tir: ans2Tirilla(v)})).filter(f => f.fin)};
   return A2_BASE;
@@ -13458,12 +13523,12 @@ function ans2Dev(B, par){
 // límite del viaje, o todavía no vence), no se manda a aclararlo allí (no había cómo): soloRuta dice por qué
 function ans2PasoDev(v, i, lim){
   const x = ansPasoViaje({...v, fechaLimite: lim}, i, true); if (!x) return null;
-  if (!x.cumple && x.aclarable && !x.acl && lim !== ansD10(v.fechaLimite)) { const x1 = ansPasoViaje(v, i, true, true);
+  if (ansPorAclarar(x) && lim !== ansD10(v.fechaLimite)) { const x1 = ansPasoViaje(v, i, true, true);
     if (!x1 || !x1.aclarable) return {...x, v, aclarable: false, soloRuta: 'medido con el plazo por ruta; en 📏 ANS Reckitt '
       + (!ANS_ISO.test(v.fechaLimite || '') ? 'no se mide: el viaje no tiene fecha límite' : x1 ? 'cumple con la fecha límite del viaje' : 'la fecha límite del viaje todavía no vence')}; }
   const A = x.cumple || x.acl || !x.aclarable ? null : ansAclDePaso(v, 'Devolución del vacío'), rA = A ? responsable(A.causa) : '';
   if (!A) return {...x, v};
-  return {...x, v, acl: A, cumple: rA === 'Reckitt' || rA === 'Terceros', falla: rA === 'Reckitt' ? 'reckitt' : rA === 'Terceros' ? 'terceros' : x.falla === 'vencido' ? 'vencido' : 'etp'};
+  return {...x, v, acl: A, propio: x.propio && rA === 'Entrapetrol', cumple: rA === 'Reckitt' || rA === 'Terceros', falla: rA === 'Reckitt' ? 'reckitt' : rA === 'Terceros' ? 'terceros' : x.falla === 'vencido' ? 'vencido' : 'etp'};
 }
 // el corte de la factura: semanal = el domingo de la semana de la entrega + fx días; por servicio = la entrega + fx días
 const ans2Corte = (fin, par) => addDias(par.facModo === 'dia' ? fin : addDias(lunesDe(fin), 6), par.fx);
@@ -13535,7 +13600,7 @@ const htmlNumA2 = (c, txt, ayuda, unidad) => `<label class="a2-n"><span>${esc(tx
 const ANS2_TARJETAS = [
   {k: 'col', t: 'Colocación EXPO', op: 'EXPO', recL: 'Reckitt avisó a tiempo', mide: 'Vehículo en planta el día que Reckitt pidió, contado desde que ETP supo: si un cambio de Reckitt le dejó menos del aviso mínimo, ETP se mide desde el registro del cambio + ese aviso (regla común).'},
   {k: 'ret', t: 'Citas y retiro del vacío EXPO', op: 'EXPO', recL: 'Reckitt avisó a tiempo', mide: 'Cita y retiro del vacío en el patio el día pedido; sin citas o si el patio no entrega, es de un tercero (como en 📏 ANS Reckitt).'},
-  {k: 'pto', t: 'Entrega en puerto EXPO', op: 'EXPO', recL: 'Reckitt avisó a tiempo', mide: 'Entrega en el puerto en la fecha pedida (la cita de ingreso).'},
+  {k: 'pto', t: 'Entrega en puerto EXPO', op: 'EXPO', recL: 'Reckitt avisó a tiempo', mide: 'Entrega en el puerto en la fecha pedida: la original o, si Reckitt o un tercero la movió, la nueva.'},
   {k: 'dst', t: 'Llegada a bodega IMPO', op: 'IMPO', recL: 'Reckitt entregó a tiempo', mide: 'Llegada a la bodega el día pedido. Reckitt: los documentos listos con estos días de anticipación; si llegaron tarde, ETP se mide desde ellos: la entrega en bodega a más tardar los días máximos al retiro en puerto más el camino de la ruta.',
     ctl: () => htmlNumA2('dDoc', 'Documentos listos antes de la fecha pedida', 'regla nuestra: el ANS no lo dice') + htmlNumA2('kRet', 'De documentos a retiro en puerto, máximo', 'regla nuestra (la misma de 📏 ANS Reckitt)')},
   {k: 'dev', t: 'Devolución de vacíos', op: 'IMPO', recL: 'Reckitt avisó a tiempo', mide: 'Vacío devuelto a más tardar en la entrega en bodega (o el urbano, si hubo bodega de paso) más los días de la ruta; una ruta que no está aquí usa la fecha límite del viaje. Lo aclarado como de Reckitt o de terceros sigue como cumplido de ETP.',
@@ -13548,14 +13613,15 @@ const ans2Visibles = () => ANS2_TARJETAS.filter(t => !t.op || !ANS.op || t.op ==
 const ans2Ve = k => ans2Visibles().some(t => t.k === k);
 const htmlTarjetaA2 = t => `<div class="a2-card" id="a2-c-${t.k}"><div class="a2-cab"><div><b>${esc(t.t)}</b><div class="an-nota">${esc(t.mide)}</div></div>${t.ctl ? `<div class="a2-ctl">${t.ctl()}</div>` : ''}</div>
   <div id="a2-r-${t.k}"></div></div>`;
-const ans2P = (a, b) => b ? ansPct(a, b) : null;
+const ans2P = (a, b) => b ? a / b * 100 : null;   // sin redondear: el color compara con la meta; en texto, ansPctNum (97,6 no es 98)
 function htmlPctsA2(t, q){
-  const caja = (l, p, sub) => `<div class="a2-p"><span class="l">${esc(l)}</span><b class="${ansColor(p)}">${p == null ? '—' : p + ' %'}</b><small>${sub}</small></div>`, nr = q.recOk + q.recTarde, ne = q.etpOk + q.etpFalla;
+  const caja = (l, p, sub) => `<div class="a2-p"><span class="l">${esc(l)}</span><b class="${ansColor(p)}">${p == null ? '—' : ansPctNum(p) + ' %'}</b><small>${sub}</small></div>`, nr = q.recOk + q.recTarde, ne = q.etpOk + q.etpFalla;
   return `<div class="a2-pcts">${caja(t.recL, t.recSin ? null : ans2P(q.recOk, nr), t.recSin ? esc(t.recSin) : nr ? `${q.recOk} de ${nr}${q.recSin ? ` · sin dato ${q.recSin}` : ''}` : `sin dato${q.recSin ? ' ' + q.recSin : ''}`)}
     ${caja('ETP cumplió desde que supo', ans2P(q.etpOk, ne), `${q.etpOk} de ${ne}${q.fuera ? ` · ${q.fuera} fuera de su cuenta` : ''}`)}${caja(t.opL || 'Operación (fecha original)', ans2P(q.op, q.n), `${q.op} de ${q.n}`)}</div>`;
 }
 const ans2Orden = z => z.etp === 'falla' ? 0 : z.etp === 'fuera' ? 1 : 2;
-const ans2Tag = z => z.etp === 'falla' ? [z.x && z.x.aclarable && !z.x.acl ? 'ETP no cumplió · sin causa' : 'ETP no cumplió', 'mal'] : z.etp === 'fuera' ? ['fuera de la cuenta de ETP', 'pa'] : ['Reckitt tarde', 'pa'];
+const ans2Falta = z => z.x ? ansFalta({...z.x, cumple: false}) : '';   // qué falta por aclarar (la misma regla de 📏 ANS Reckitt)
+const ans2Tag = z => z.etp === 'falla' ? ['ETP no cumplió' + (ans2Falta(z) ? ' · ' + ANS_FALTA[ans2Falta(z)][0] : ''), 'mal'] : z.etp === 'fuera' ? ['fuera de la cuenta de ETP', 'pa'] : ['Reckitt tarde', 'pa'];
 // un renglón: el viaje (clic: se abre) o, si es un caso que no es de ningún viaje de la lista, el caso (revisión 11-dic: no hay viaje que abrir)
 const htmlFilaA2 = z => { const g = ans2Tag(z), tag = `<span class="an-tag ${g[1]}">${esc(g[0])}</span>`, pie = `<small>${esc(z.txt || '')}${z.por ? ' · ' + esc(z.por) : ''}</small>`;
   if (!z.v) return `<div class="a2-v"><span><b>${esc(z.caso.id)}</b> · caso que no es de ningún viaje ${tag}</span>${pie}</div>`;
@@ -13566,8 +13632,8 @@ const ans2Id = z => String((z.v || z.caso).id);
 function htmlListaA2(t, L){
   const M = L.filter(z => z.etp !== 'cumple' || z.rec === 'tarde').sort((a, b) => ans2Orden(a) - ans2Orden(b) || ans2Id(a).localeCompare(ans2Id(b)));
   if (!M.length) return '<div class="a2-ok">Nada baja a ETP ni sale de su cuenta en el periodo.</div>';
-  const sin = M.some(z => z.etp === 'falla' && z.x && z.x.aclarable && !z.x.acl);
-  return `<div class="a2-l"><div class="a2-l-t">Lo que baja a ETP, sale de su cuenta o baja a Reckitt: ${M.length}${sin ? ' <span class="an-nota">(lo que no tiene causa se aclara en 📏 ANS Reckitt)</span>' : ''}</div>
+  const sin = M.some(z => z.etp === 'falla' && ans2Falta(z));
+  return `<div class="a2-l"><div class="a2-l-t">Lo que baja a ETP, sale de su cuenta o baja a Reckitt: ${M.length}${sin ? ' <span class="an-nota">(lo que falta se aclara en 📏 ANS Reckitt)</span>' : ''}</div>
     ${(A2.ver[t.k] ? M : M.slice(0, ANS2_LISTA)).map(htmlFilaA2).join('')}
     ${M.length > ANS2_LISTA ? `<button type="button" class="an-lnk" data-a2-ver="${t.k}">${A2.ver[t.k] ? 'Ver menos' : `Ver los ${M.length}`}</button>` : ''}</div>`;
 }
@@ -13603,7 +13669,7 @@ function htmlConjuntoA2(D){
   const pasos = ANS2_PASOS.filter(ans2Ve).flatMap(k => D.R[k]), q = ans2Cuenta(pasos), porR = {};
   D.B.P.forEach(c => { porR[c.r] = (porR[c.r] || 0) + c.dias; });
   const top = D.B.P.slice().sort((a, b) => b.dias - a.dias).slice(0, 3), quien = r => r === 'Entrapetrol' ? 'ETP' : r === 'aclarar' ? 'por aclarar' : r;
-  const rp = ans2P(q.recOk, q.recOk + q.recTarde), ep = ans2P(q.etpOk, q.etpOk + q.etpFalla), pct = p => p == null ? '—' : p + ' %';
+  const rp = ans2P(q.recOk, q.recOk + q.recTarde), ep = ans2P(q.etpOk, q.etpOk + q.etpFalla), pct = p => p == null ? '—' : ansPctNum(p) + ' %';
   // revisión 11-dic: sin el servidor de casos, la línea de casos no sale (no hay casos que contar)
   const otros = [ans2Ve('fac') && `facturas tarde o vencidas: ${D.Q.fac.etpFalla} de ${D.Q.fac.n}`, ans2Ve('cas') && ansServidorCasos() && `viajes o casos en contra de ETP: ${D.Q.cas.etpFalla} de ${D.Q.cas.n}`].filter(Boolean).join(' · ');
   return `<div class="an-blq"><h3>Mejoramiento conjunto: lo de cada parte</h3><div class="a2-dos">
@@ -13658,7 +13724,7 @@ function ans2Mueve(e){
 // solo el equipo (datos.js, junto a etiquetaANS)
 function etiquetaANS2(){ $('#btnANS2')?.classList.toggle('hidden', !!window.MODO_CLIENTE); }
 // revisión 11-dic: al abrir, lo caro se recalcula. Un viaje guardado con la pantalla cerrada cambia en su mismo objeto (mismo arreglo, mismo
-// largo, misma VERSION_DATOS): ans2Llave no lo nota y se veía lo de antes (la factura recién guardada seguía «sin facturar»)
+// largo, misma VERSION_DATOS): ansLlave no lo nota y se veía lo de antes (la factura recién guardada seguía «sin facturar»)
 function abrirANS2(){ if (window.MODO_CLIENTE) return; A2.par = ans2Leer(); A2_BASE = null; $('#v-ans2').classList.remove('hidden'); document.body.classList.add('lv-abierta'); $('#v-ans2').scrollTop = 0;
   try { if (location.hash !== '#ans2') history.pushState(null, '', '#ans2'); } catch (e) {}
   pintarANS2(); }
